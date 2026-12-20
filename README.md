@@ -1,8 +1,8 @@
-# LaunchlyBright
+# Aquifer
 
 **One vault for humans, services and agents.**
 
-LaunchlyBright is a secrets and configuration hub: a single source of truth
+Aquifer is a secrets and configuration hub: a single source of truth
 where a person, a running service and an AI agent all read the same data -
 each one seeing only what it is allowed to see - and changes propagate to the
 consumers live, without a redeploy.
@@ -18,7 +18,7 @@ Homelabs and small teams end up with three disconnected worlds:
 - agents get handed yet another copy as environment variables or plain files
 
 The same secret ends up in five places, nobody knows which copy is current,
-and revoking it means touching every host. LaunchlyBright collapses that into
+and revoking it means touching every host. Aquifer collapses that into
 one vault with many faces.
 
 ## The idea
@@ -29,22 +29,22 @@ one vault with many faces.
    mobile, CLI)      hot reload)             resources, prompts)
         \               |                     /
          \              v                    /
-          +------- LaunchlyBright -------+
+          +------- Aquifer -------+
           |  protocol + policy engine    |
           |  (who may read what, when)   |
           +-------+------+------+--------+
                   |      |      |
               Bitwarden Vaultwarden Dashlane    <- source adapters
               1Password  OpenBao/Vault  SOPS        ("vault connectors")
-              .env file  ...  LaunchlyBright itself <- source = anything
+              .env file  ...  Aquifer itself <- source = anything
 ```
 
 - **Pluggable sources.** A secret can come from any vault: Bitwarden /
   Vaultwarden (e.g. via [vaultwarden-secrets-api](https://github.com/Turbootzz/vaultwarden-secrets-api)),
-  Dashlane, 1Password, OpenBao/Vault, SOPS, a plain `.env`, or LaunchlyBright's
+  Dashlane, 1Password, OpenBao/Vault, SOPS, a plain `.env`, or Aquifer's
   own store. The source is an adapter; the consumer never knows which one it is.
 - **Its own protocol.** Sources and consumers speak a small, versioned
-  protocol, so anything can be a source - including a LaunchlyBright instance
+  protocol, so anything can be a source - an Aquifer instance
   itself (chained or federated vaults).
 - **One identity model.** Every consumer (human, service, agent) gets an
   identity and a policy: which secrets, read or write, from which IP/CIDR or
@@ -74,7 +74,7 @@ one vault with many faces.
 
 ### Sources ("vault connectors")
 Bitwarden, Vaultwarden, Dashlane, 1Password, OpenBao/Vault, SOPS+age, `.env`
-files, AWS/GCP/Azure Secret Manager, and LaunchlyBright itself.
+files, AWS/GCP/Azure Secret Manager, and Aquifer itself.
 
 ## Non-goals (for now)
 
@@ -83,8 +83,12 @@ files, AWS/GCP/Azure Secret Manager, and LaunchlyBright itself.
 
 ## Name
 
-Inspired by LaunchDarkly (feature flags: "launch into the dark"), inverted:
-launch with the light on - configuration changes you can see, stage and undo.
+An aquifer is the underground layer that every well, spring and river draws
+from: one hidden source, many outlets. That is the model - a single vault
+feeding people, services and agents, each drawing only what its policy allows.
+
+It also keeps the LaunchDarkly contrast that started this ("launch into the
+dark" vs. bringing configuration into the open), without being a pun.
 
 ## Related
 
