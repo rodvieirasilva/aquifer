@@ -1,0 +1,27 @@
+apiVersion: rodvieirasilva.github.io/aquifer/v1
+kind: Policy
+metadata:
+  name: agent-corp-network-only
+  namespace: default
+spec:
+  effect: permit
+  principal:
+    kinds: [agent]
+  action: [read]
+  resource:
+    path: "apps/ops/*"
+  conditions:
+    - type: source_ip_cidr
+      cidrs: ["10.0.0.0/8", "192.168.0.0/16", "127.0.0.0/8"]
+  enabled: true
+# Deny policies always win. Uncomment to block a path for everyone:
+# ---
+# apiVersion: rodvieirasilva.github.io/aquifer/v1
+# kind: Policy
+# metadata: {name: deny-everything-example, namespace: default}
+# spec:
+#   effect: deny
+#   action: [read]
+#   resource: {path: "apps/billing/*"}
+#   conditions: []
+#   enabled: true

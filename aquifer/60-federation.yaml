@@ -1,0 +1,11 @@
+apiVersion: rodvieirasilva.github.io/aquifer/v1
+kind: FederationPeer
+metadata:
+  name: edge
+  namespace: default
+spec:
+  endpoint: https://edge.home.arpa:8766
+  credential_ref: env:EDGE_TOKEN
+  paths: ["edge/*"]
+  direction: pull
+  ttl: 60s

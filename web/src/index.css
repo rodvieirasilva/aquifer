@@ -1,0 +1,93 @@
+@import "tailwindcss";
+@custom-variant dark (&:where([data-theme="dark"], [data-theme="dark"] *));
+
+@layer base {
+  button:not(:disabled),
+  [role="button"]:not([aria-disabled="true"]),
+  a[href],
+  select:not(:disabled),
+  summary {
+    cursor: pointer;
+    touch-action: manipulation;
+    -webkit-tap-highlight-color: transparent;
+  }
+
+  button:disabled,
+  [aria-disabled="true"],
+  select:disabled,
+  input:disabled {
+    cursor: not-allowed;
+  }
+}
+
+html, body, #app {
+  height: 100dvh;
+  margin: 0;
+  padding: 0;
+  overflow: hidden;
+}
+
+.custom-scroll {
+  scrollbar-width: thin;
+  scrollbar-color: rgba(59, 130, 246, 0.35) transparent;
+  overscroll-behavior: contain;
+}
+.custom-scroll::-webkit-scrollbar {
+  width: 6px;
+  height: 6px;
+}
+.custom-scroll::-webkit-scrollbar-track {
+  background: transparent;
+}
+.custom-scroll::-webkit-scrollbar-thumb {
+  background: rgba(59, 130, 246, 0.35);
+  border-radius: 9999px;
+}
+
+@layer components {
+  .ui-page {
+    @apply flex-1 min-h-0 flex flex-col overflow-hidden bg-slate-50 dark:bg-slate-950 text-slate-900 dark:text-slate-100;
+  }
+  .ui-surface {
+    @apply bg-white dark:bg-slate-900 border-slate-200 dark:border-slate-800;
+  }
+  .ui-text-muted {
+    @apply text-slate-600 dark:text-slate-400;
+  }
+  .ui-danger {
+    @apply text-red-600 dark:text-red-400;
+  }
+  .ui-card {
+    @apply rounded-xl border border-slate-200 dark:border-slate-800 bg-white dark:bg-slate-900 shadow-sm;
+  }
+  .ui-card-header {
+    @apply px-4 sm:px-5 py-3 border-b border-slate-200 dark:border-slate-800 text-xs font-semibold uppercase tracking-wider text-slate-500 dark:text-slate-400;
+  }
+  .ui-btn,
+  .ui-btn-primary,
+  .ui-btn-ghost,
+  .ui-btn-danger {
+    @apply inline-flex items-center justify-center gap-1.5 rounded-lg border px-3 py-1.5 text-xs sm:text-sm font-medium select-none transition-all active:scale-[0.98] focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-blue-500 disabled:opacity-50 disabled:active:scale-100;
+  }
+  .ui-btn-primary {
+    @apply border-blue-600 bg-blue-600 hover:bg-blue-500 active:bg-blue-700 text-white;
+  }
+  .ui-btn-ghost {
+    @apply border-slate-300 dark:border-slate-700 bg-slate-100 dark:bg-slate-800 text-slate-700 dark:text-slate-200 hover:bg-slate-200 dark:hover:bg-slate-700;
+  }
+  .ui-btn-danger {
+    @apply border-red-600 bg-red-600 hover:bg-red-500 text-white;
+  }
+  .ui-input {
+    @apply w-full rounded-lg border border-slate-300 dark:border-slate-700 bg-slate-50 dark:bg-slate-950 px-3 py-1.5 text-sm text-slate-900 dark:text-slate-100 placeholder:text-slate-400 focus:border-blue-500 focus:outline-none focus-visible:ring-2 focus-visible:ring-blue-500/40;
+  }
+  .ui-pill {
+    @apply inline-flex items-center gap-1 rounded-full px-2.5 py-1 text-xs font-medium whitespace-nowrap bg-slate-200/80 dark:bg-slate-800 text-slate-700 dark:text-slate-300;
+  }
+  .ui-pill-active {
+    @apply inline-flex items-center gap-1 rounded-full px-2.5 py-1 text-xs font-medium whitespace-nowrap bg-blue-600 text-white;
+  }
+  .ui-code {
+    @apply font-mono text-xs rounded-md bg-slate-100 dark:bg-slate-800 px-1.5 py-0.5;
+  }
+}

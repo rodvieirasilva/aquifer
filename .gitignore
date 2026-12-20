@@ -1,0 +1,24 @@
+# Build artifacts
+target/
+.build/
+dist/
+node_modules/
+coverage/
+
+# Runtime data
+*.db
+*.db-shm
+*.db-wal
+aquifer.key
+data/
+
+# Local overrides
+.env
+.env.local
+local.yml
+*.local.toml
+
+# Editor / OS
+.idea/
+.vscode/
+.DS_Store

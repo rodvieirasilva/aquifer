@@ -1,0 +1,898 @@
+{
+  "$defs": {
+    "Condition": {
+      "oneOf": [
+        {
+          "properties": {
+            "cidrs": {
+              "items": {
+                "type": "string"
+              },
+              "type": "array"
+            },
+            "type": {
+              "const": "source_ip_cidr",
+              "type": "string"
+            }
+          },
+          "required": [
+            "type",
+            "cidrs"
+          ],
+          "type": "object"
+        },
+        {
+          "properties": {
+            "end": {
+              "type": "string"
+            },
+            "offset_minutes": {
+              "default": 0,
+              "format": "int32",
+              "type": "integer"
+            },
+            "start": {
+              "type": "string"
+            },
+            "type": {
+              "const": "time_window",
+              "type": "string"
+            }
+          },
+          "required": [
+            "type",
+            "start",
+            "end"
+          ],
+          "type": "object"
+        },
+        {
+          "properties": {
+            "kinds": {
+              "items": {
+                "type": "string"
+              },
+              "type": "array"
+            },
+            "type": {
+              "const": "consumer_kind",
+              "type": "string"
+            }
+          },
+          "required": [
+            "type",
+            "kinds"
+          ],
+          "type": "object"
+        },
+        {
+          "properties": {
+            "key": {
+              "type": "string"
+            },
+            "type": {
+              "const": "attribute_equals",
+              "type": "string"
+            },
+            "value": true
+          },
+          "required": [
+            "type",
+            "key",
+            "value"
+          ],
+          "type": "object"
+        },
+        {
+          "properties": {
+            "sources": {
+              "items": {
+                "type": "string"
+              },
+              "type": "array"
+            },
+            "type": {
+              "const": "source",
+              "type": "string"
+            }
+          },
+          "required": [
+            "type",
+            "sources"
+          ],
+          "type": "object"
+        },
+        {
+          "properties": {
+            "type": {
+              "const": "sensitive",
+              "type": "string"
+            },
+            "value": {
+              "type": "boolean"
+            }
+          },
+          "required": [
+            "type",
+            "value"
+          ],
+          "type": "object"
+        }
+      ]
+    },
+    "FlagRule": {
+      "properties": {
+        "value": {
+          "default": null
+        },
+        "when": {
+          "$ref": "#/$defs/RuleWhen",
+          "default": {
+            "attributes": {},
+            "consumer_kind": null,
+            "namespace": null
+          }
+        }
+      },
+      "type": "object"
+    },
+    "PrincipalSelector": {
+      "properties": {
+        "consumers": {
+          "default": [],
+          "items": {
+            "type": "string"
+          },
+          "type": "array"
+        },
+        "kinds": {
+          "default": [],
+          "items": {
+            "type": "string"
+          },
+          "type": "array"
+        },
+        "roles": {
+          "default": [],
+          "items": {
+            "type": "string"
+          },
+          "type": "array"
+        }
+      },
+      "type": "object"
+    },
+    "ResourceSelector": {
+      "properties": {
+        "path": {
+          "default": "",
+          "type": "string"
+        }
+      },
+      "type": "object"
+    },
+    "Rollout": {
+      "properties": {
+        "bucket_by": {
+          "default": null,
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "percentage": {
+          "default": 0.0,
+          "format": "double",
+          "type": "number"
+        },
+        "salt": {
+          "default": null,
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "value": {
+          "default": null
+        }
+      },
+      "type": "object"
+    },
+    "RuleWhen": {
+      "properties": {
+        "attributes": {
+          "additionalProperties": true,
+          "default": {},
+          "type": "object"
+        },
+        "consumer_kind": {
+          "default": null,
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "namespace": {
+          "default": null,
+          "type": [
+            "string",
+            "null"
+          ]
+        }
+      },
+      "type": "object"
+    }
+  },
+  "$id": "https://rodvieirasilva.github.io/aquifer/v1/manifest.schema.json",
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "description": "One Aquifer resource manifest.",
+  "oneOf": [
+    {
+      "additionalProperties": false,
+      "properties": {
+        "apiVersion": {
+          "const": "rodvieirasilva.github.io/aquifer/v1"
+        },
+        "kind": {
+          "const": "Namespace"
+        },
+        "metadata": {
+          "additionalProperties": false,
+          "properties": {
+            "labels": {
+              "additionalProperties": {
+                "type": "string"
+              },
+              "default": {},
+              "type": "object"
+            },
+            "name": {
+              "type": "string"
+            },
+            "namespace": {
+              "default": "default",
+              "type": "string"
+            }
+          },
+          "required": [
+            "name"
+          ],
+          "title": "Metadata",
+          "type": "object"
+        },
+        "spec": {
+          "additionalProperties": false,
+          "type": "object"
+        }
+      },
+      "required": [
+        "apiVersion",
+        "kind",
+        "metadata",
+        "spec"
+      ],
+      "type": "object"
+    },
+    {
+      "additionalProperties": false,
+      "properties": {
+        "apiVersion": {
+          "const": "rodvieirasilva.github.io/aquifer/v1"
+        },
+        "kind": {
+          "const": "Source"
+        },
+        "metadata": {
+          "additionalProperties": false,
+          "properties": {
+            "labels": {
+              "additionalProperties": {
+                "type": "string"
+              },
+              "default": {},
+              "type": "object"
+            },
+            "name": {
+              "type": "string"
+            },
+            "namespace": {
+              "default": "default",
+              "type": "string"
+            }
+          },
+          "required": [
+            "name"
+          ],
+          "title": "Metadata",
+          "type": "object"
+        },
+        "spec": {
+          "additionalProperties": false,
+          "properties": {
+            "command": {
+              "default": [],
+              "items": {
+                "type": "string"
+              },
+              "type": "array"
+            },
+            "credential_ref": {
+              "default": null,
+              "type": [
+                "string",
+                "null"
+              ]
+            },
+            "endpoint": {
+              "default": null,
+              "type": [
+                "string",
+                "null"
+              ]
+            },
+            "files": {
+              "default": [],
+              "items": {
+                "type": "string"
+              },
+              "type": "array"
+            },
+            "include_process_env": {
+              "default": false,
+              "type": "boolean"
+            },
+            "mode": {
+              "default": null,
+              "description": "`http` (machine API) or `command` (e.g. the Bitwarden CLI).",
+              "type": [
+                "string",
+                "null"
+              ]
+            },
+            "paths": {
+              "default": [],
+              "items": {
+                "type": "string"
+              },
+              "type": "array"
+            },
+            "poll_interval": {
+              "default": null,
+              "type": [
+                "string",
+                "null"
+              ]
+            },
+            "prefix": {
+              "default": null,
+              "type": [
+                "string",
+                "null"
+              ]
+            },
+            "type": {
+              "default": "",
+              "type": "string"
+            }
+          },
+          "title": "SourceSpec",
+          "type": "object"
+        }
+      },
+      "required": [
+        "apiVersion",
+        "kind",
+        "metadata",
+        "spec"
+      ],
+      "type": "object"
+    },
+    {
+      "additionalProperties": false,
+      "properties": {
+        "apiVersion": {
+          "const": "rodvieirasilva.github.io/aquifer/v1"
+        },
+        "kind": {
+          "const": "Consumer"
+        },
+        "metadata": {
+          "additionalProperties": false,
+          "properties": {
+            "labels": {
+              "additionalProperties": {
+                "type": "string"
+              },
+              "default": {},
+              "type": "object"
+            },
+            "name": {
+              "type": "string"
+            },
+            "namespace": {
+              "default": "default",
+              "type": "string"
+            }
+          },
+          "required": [
+            "name"
+          ],
+          "title": "Metadata",
+          "type": "object"
+        },
+        "spec": {
+          "additionalProperties": false,
+          "properties": {
+            "attributes": {
+              "additionalProperties": true,
+              "default": {},
+              "type": "object"
+            },
+            "disabled": {
+              "default": false,
+              "type": "boolean"
+            },
+            "kind": {
+              "default": "service",
+              "type": "string"
+            },
+            "roles": {
+              "default": [],
+              "items": {
+                "type": "string"
+              },
+              "type": "array"
+            }
+          },
+          "title": "ConsumerSpec",
+          "type": "object"
+        }
+      },
+      "required": [
+        "apiVersion",
+        "kind",
+        "metadata",
+        "spec"
+      ],
+      "type": "object"
+    },
+    {
+      "additionalProperties": false,
+      "properties": {
+        "apiVersion": {
+          "const": "rodvieirasilva.github.io/aquifer/v1"
+        },
+        "kind": {
+          "const": "Role"
+        },
+        "metadata": {
+          "additionalProperties": false,
+          "properties": {
+            "labels": {
+              "additionalProperties": {
+                "type": "string"
+              },
+              "default": {},
+              "type": "object"
+            },
+            "name": {
+              "type": "string"
+            },
+            "namespace": {
+              "default": "default",
+              "type": "string"
+            }
+          },
+          "required": [
+            "name"
+          ],
+          "title": "Metadata",
+          "type": "object"
+        },
+        "spec": {
+          "additionalProperties": false,
+          "type": "object"
+        }
+      },
+      "required": [
+        "apiVersion",
+        "kind",
+        "metadata",
+        "spec"
+      ],
+      "type": "object"
+    },
+    {
+      "additionalProperties": false,
+      "properties": {
+        "apiVersion": {
+          "const": "rodvieirasilva.github.io/aquifer/v1"
+        },
+        "kind": {
+          "const": "Grant"
+        },
+        "metadata": {
+          "additionalProperties": false,
+          "properties": {
+            "labels": {
+              "additionalProperties": {
+                "type": "string"
+              },
+              "default": {},
+              "type": "object"
+            },
+            "name": {
+              "type": "string"
+            },
+            "namespace": {
+              "default": "default",
+              "type": "string"
+            }
+          },
+          "required": [
+            "name"
+          ],
+          "title": "Metadata",
+          "type": "object"
+        },
+        "spec": {
+          "additionalProperties": false,
+          "properties": {
+            "actions": {
+              "default": [],
+              "items": {
+                "type": "string"
+              },
+              "type": "array"
+            },
+            "consumer": {
+              "default": null,
+              "type": [
+                "string",
+                "null"
+              ]
+            },
+            "resource": {
+              "default": "",
+              "type": "string"
+            },
+            "role": {
+              "default": null,
+              "type": [
+                "string",
+                "null"
+              ]
+            }
+          },
+          "title": "GrantSpec",
+          "type": "object"
+        }
+      },
+      "required": [
+        "apiVersion",
+        "kind",
+        "metadata",
+        "spec"
+      ],
+      "type": "object"
+    },
+    {
+      "additionalProperties": false,
+      "properties": {
+        "apiVersion": {
+          "const": "rodvieirasilva.github.io/aquifer/v1"
+        },
+        "kind": {
+          "const": "Policy"
+        },
+        "metadata": {
+          "additionalProperties": false,
+          "properties": {
+            "labels": {
+              "additionalProperties": {
+                "type": "string"
+              },
+              "default": {},
+              "type": "object"
+            },
+            "name": {
+              "type": "string"
+            },
+            "namespace": {
+              "default": "default",
+              "type": "string"
+            }
+          },
+          "required": [
+            "name"
+          ],
+          "title": "Metadata",
+          "type": "object"
+        },
+        "spec": {
+          "additionalProperties": false,
+          "properties": {
+            "action": {
+              "default": [],
+              "items": {
+                "type": "string"
+              },
+              "type": "array"
+            },
+            "conditions": {
+              "default": [],
+              "items": {
+                "$ref": "#/$defs/Condition"
+              },
+              "type": "array"
+            },
+            "effect": {
+              "default": "",
+              "type": "string"
+            },
+            "enabled": {
+              "default": true,
+              "type": "boolean"
+            },
+            "principal": {
+              "$ref": "#/$defs/PrincipalSelector",
+              "default": {
+                "consumers": [],
+                "kinds": [],
+                "roles": []
+              }
+            },
+            "resource": {
+              "$ref": "#/$defs/ResourceSelector",
+              "default": {
+                "path": ""
+              }
+            }
+          },
+          "title": "PolicySpec",
+          "type": "object"
+        }
+      },
+      "required": [
+        "apiVersion",
+        "kind",
+        "metadata",
+        "spec"
+      ],
+      "type": "object"
+    },
+    {
+      "additionalProperties": false,
+      "properties": {
+        "apiVersion": {
+          "const": "rodvieirasilva.github.io/aquifer/v1"
+        },
+        "kind": {
+          "const": "Item"
+        },
+        "metadata": {
+          "additionalProperties": false,
+          "properties": {
+            "labels": {
+              "additionalProperties": {
+                "type": "string"
+              },
+              "default": {},
+              "type": "object"
+            },
+            "name": {
+              "type": "string"
+            },
+            "namespace": {
+              "default": "default",
+              "type": "string"
+            }
+          },
+          "required": [
+            "name"
+          ],
+          "title": "Metadata",
+          "type": "object"
+        },
+        "spec": {
+          "additionalProperties": false,
+          "properties": {
+            "default": {
+              "default": null
+            },
+            "key": {
+              "default": "",
+              "type": "string"
+            },
+            "sensitive": {
+              "default": false,
+              "type": "boolean"
+            },
+            "source": {
+              "default": "",
+              "type": "string"
+            },
+            "ttl": {
+              "default": null,
+              "type": [
+                "string",
+                "null"
+              ]
+            }
+          },
+          "title": "ItemSpec",
+          "type": "object"
+        }
+      },
+      "required": [
+        "apiVersion",
+        "kind",
+        "metadata",
+        "spec"
+      ],
+      "type": "object"
+    },
+    {
+      "additionalProperties": false,
+      "properties": {
+        "apiVersion": {
+          "const": "rodvieirasilva.github.io/aquifer/v1"
+        },
+        "kind": {
+          "const": "Flag"
+        },
+        "metadata": {
+          "additionalProperties": false,
+          "properties": {
+            "labels": {
+              "additionalProperties": {
+                "type": "string"
+              },
+              "default": {},
+              "type": "object"
+            },
+            "name": {
+              "type": "string"
+            },
+            "namespace": {
+              "default": "default",
+              "type": "string"
+            }
+          },
+          "required": [
+            "name"
+          ],
+          "title": "Metadata",
+          "type": "object"
+        },
+        "spec": {
+          "additionalProperties": false,
+          "properties": {
+            "default": {
+              "default": false
+            },
+            "enabled": {
+              "default": true,
+              "type": "boolean"
+            },
+            "rollout": {
+              "anyOf": [
+                {
+                  "$ref": "#/$defs/Rollout"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "default": null
+            },
+            "rules": {
+              "default": [],
+              "items": {
+                "$ref": "#/$defs/FlagRule"
+              },
+              "type": "array"
+            },
+            "type": {
+              "default": "boolean",
+              "type": "string"
+            },
+            "variants": {
+              "additionalProperties": true,
+              "default": {},
+              "type": "object"
+            }
+          },
+          "title": "FlagSpec",
+          "type": "object"
+        }
+      },
+      "required": [
+        "apiVersion",
+        "kind",
+        "metadata",
+        "spec"
+      ],
+      "type": "object"
+    },
+    {
+      "additionalProperties": false,
+      "properties": {
+        "apiVersion": {
+          "const": "rodvieirasilva.github.io/aquifer/v1"
+        },
+        "kind": {
+          "const": "FederationPeer"
+        },
+        "metadata": {
+          "additionalProperties": false,
+          "properties": {
+            "labels": {
+              "additionalProperties": {
+                "type": "string"
+              },
+              "default": {},
+              "type": "object"
+            },
+            "name": {
+              "type": "string"
+            },
+            "namespace": {
+              "default": "default",
+              "type": "string"
+            }
+          },
+          "required": [
+            "name"
+          ],
+          "title": "Metadata",
+          "type": "object"
+        },
+        "spec": {
+          "additionalProperties": false,
+          "properties": {
+            "credential_ref": {
+              "default": null,
+              "type": [
+                "string",
+                "null"
+              ]
+            },
+            "direction": {
+              "default": "",
+              "type": "string"
+            },
+            "endpoint": {
+              "default": "",
+              "type": "string"
+            },
+            "paths": {
+              "default": [],
+              "items": {
+                "type": "string"
+              },
+              "type": "array"
+            },
+            "ttl": {
+              "default": null,
+              "type": [
+                "string",
+                "null"
+              ]
+            }
+          },
+          "title": "FederationPeerSpec",
+          "type": "object"
+        }
+      },
+      "required": [
+        "apiVersion",
+        "kind",
+        "metadata",
+        "spec"
+      ],
+      "type": "object"
+    }
+  ],
+  "title": "Aquifer manifest"
+}

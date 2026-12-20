@@ -1,0 +1,29 @@
+apiVersion: rodvieirasilva.github.io/aquifer/v1
+kind: Grant
+metadata:
+  name: billing-read
+  namespace: default
+spec:
+  consumer: billing-api
+  resource: apps/billing
+  actions: [read, watch]
+---
+apiVersion: rodvieirasilva.github.io/aquifer/v1
+kind: Grant
+metadata:
+  name: shared-read
+  namespace: default
+spec:
+  role: reader
+  resource: shared
+  actions: [read]
+---
+apiVersion: rodvieirasilva.github.io/aquifer/v1
+kind: Grant
+metadata:
+  name: agent-read
+  namespace: default
+spec:
+  consumer: ops-agent
+  resource: apps/ops
+  actions: [read]

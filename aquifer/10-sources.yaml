@@ -1,0 +1,23 @@
+apiVersion: rodvieirasilva.github.io/aquifer/v1
+kind: Source
+metadata:
+  name: homelab-env
+  namespace: default
+spec:
+  type: env
+  files: [".env"]
+  prefix: apps
+  include_process_env: false
+---
+apiVersion: rodvieirasilva.github.io/aquifer/v1
+kind: Source
+metadata:
+  name: homelab-vaultwarden
+  namespace: default
+spec:
+  type: vaultwarden
+  # A machine API in front of Vaultwarden, or `mode: command` with the Bitwarden CLI.
+  endpoint: http://127.0.0.1:8081
+  credential_ref: env:VW_CREDENTIALS
+  prefix: shared
+  mode: http

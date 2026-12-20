@@ -1,0 +1,105 @@
+name: release
+
+on:
+  push:
+    tags: ["v*"]
+  workflow_dispatch:
+
+permissions:
+  contents: write
+
+env:
+  CARGO_TERM_COLOR: always
+
+jobs:
+  linux-x86_64:
+    name: linux-x86_64
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: dtolnay/rust-toolchain@stable
+      - uses: Swatinem/rust-cache@v2
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 26
+          cache: npm
+          cache-dependency-path: web/package-lock.json
+      - run: npm --prefix web ci --no-audit --no-fund
+      - run: npm --prefix web run build
+      - run: cargo build --release --locked
+      - name: Package
+        run: |
+          set -euo pipefail
+          VERSION="${GITHUB_REF_NAME}"
+          mkdir -p dist/aquifer
+          cp target/release/aquifer dist/aquifer/
+          cp -R web/dist dist/aquifer/web
+          cp aquifer.toml README.md dist/aquifer/
+          tar -C dist -czf "aquifer-${VERSION}-linux-x86_64.tar.gz" aquifer
+      - uses: actions/upload-artifact@v4
+        with:
+          name: linux-x86_64
+          path: aquifer-*-linux-x86_64.tar.gz
+
+  android-aarch64:
+    name: android-aarch64
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: dtolnay/rust-toolchain@stable
+        with:
+          targets: aarch64-linux-android
+      - uses: Swatinem/rust-cache@v2
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 26
+          cache: npm
+          cache-dependency-path: web/package-lock.json
+      - run: npm --prefix web ci --no-audit --no-fund
+      - run: npm --prefix web run build
+      - uses: android-actions/setup-android@v3
+      - name: Install NDK r28
+        run: |
+          yes | sdkmanager --licenses > /dev/null || true
+          sdkmanager --install "ndk;28.2.13676358"
+      - name: Cross-build for Android (bionic)
+        run: |
+          set -euo pipefail
+          NDK="${ANDROID_SDK_ROOT:-$ANDROID_HOME}/ndk/28.2.13676358"
+          TC="$NDK/toolchains/llvm/prebuilt/linux-x86_64"
+          API=30
+          export CC_aarch64_linux_android="$TC/bin/aarch64-linux-android${API}-clang"
+          export CXX_aarch64_linux_android="$TC/bin/aarch64-linux-android${API}-clang++"
+          export AR_aarch64_linux_android="$TC/bin/llvm-ar"
+          export CARGO_TARGET_AARCH64_LINUX_ANDROID_LINKER="$TC/bin/aarch64-linux-android${API}-clang"
+          cargo build --release --locked --target aarch64-linux-android
+      - name: Package
+        run: |
+          set -euo pipefail
+          VERSION="${GITHUB_REF_NAME}"
+          mkdir -p dist/aquifer
+          cp target/aarch64-linux-android/release/aquifer dist/aquifer/
+          cp -R web/dist dist/aquifer/web
+          cp aquifer.toml README.md dist/aquifer/
+          tar -C dist -czf "aquifer-${VERSION}-aarch64-linux-android.tar.gz" aquifer
+      - uses: actions/upload-artifact@v4
+        with:
+          name: android-aarch64
+          path: aquifer-*-aarch64-linux-android.tar.gz
+
+  release:
+    name: release
+    needs: [linux-x86_64, android-aarch64]
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/download-artifact@v4
+        with:
+          merge-multiple: true
+      - name: Checksums
+        run: sha256sum aquifer-*.tar.gz > SHA256SUMS
+      - uses: softprops/action-gh-release@v2
+        with:
+          files: |
+            aquifer-*.tar.gz
+            SHA256SUMS
+          generate_release_notes: true

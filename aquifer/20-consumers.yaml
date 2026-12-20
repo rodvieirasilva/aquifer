@@ -1,0 +1,28 @@
+apiVersion: rodvieirasilva.github.io/aquifer/v1
+kind: Consumer
+metadata:
+  name: alice
+  namespace: default
+spec:
+  kind: human
+  roles: [reader]
+---
+apiVersion: rodvieirasilva.github.io/aquifer/v1
+kind: Consumer
+metadata:
+  name: billing-api
+  namespace: default
+spec:
+  kind: service
+  roles: [reader]
+  attributes:
+    region: us-east-1
+---
+apiVersion: rodvieirasilva.github.io/aquifer/v1
+kind: Consumer
+metadata:
+  name: ops-agent
+  namespace: default
+spec:
+  kind: agent
+  roles: [reader]

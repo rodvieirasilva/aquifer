@@ -1,0 +1,36 @@
+# Aquifer server configuration.
+# Every value can be overridden by an environment variable:
+#   AQUIFER_BIND, AQUIFER_DB, AQUIFER_WEB_DIR, AQUIFER_LOG, AQUIFER_LOG_FORMAT,
+#   AQUIFER_MASTER_KEY_FILE, AQUIFER_PUBLIC_URL
+# See .env.example.
+
+[server]
+bind = "127.0.0.1:8766"
+public_url = "http://127.0.0.1:8766"
+web_dir = "web/dist"
+
+[database]
+path = "aquifer.db"
+
+[auth]
+# Lifetime of tokens created by `aquifer token create` (RFC 3339 duration).
+token_ttl = "720h"
+# Create an admin consumer and print a bootstrap token on first start.
+bootstrap_admin = true
+
+[security]
+master_key_file = "aquifer.key"
+# Reject manifests that inline secret-looking values.
+allow_inline_secrets = false
+
+[events]
+heartbeat_seconds = 15
+replay_capacity = 10000
+resource_poll = "1s"
+
+[sources]
+poll_interval = "30s"
+
+[logging]
+level = "info"
+format = "pretty"

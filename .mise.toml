@@ -1,0 +1,101 @@
+# Mise configuration for Aquifer.
+
+[tools]
+rust = "1.99.1"
+node = "26"
+gitleaks = "latest"
+actionlint = "latest"
+
+[env]
+RUST_LOG = "info"
+AQUIFER_BIND = "127.0.0.1:8766"
+AQUIFER_DB = "./aquifer.db"
+AQUIFER_WEB_DIR = "./web/dist"
+
+[tasks."web:install"]
+description = "Install WebUI dependencies"
+run = "npm --prefix web install"
+
+[tasks."web:dev"]
+description = "Start the Vite dev server (proxies /v1 to :8766)"
+run = "npm --prefix web run dev"
+
+[tasks."web:build"]
+description = "Type-check and build the WebUI"
+run = "npm --prefix web run build"
+
+[tasks."web:test"]
+description = "Run WebUI unit tests"
+run = "npm --prefix web test"
+
+[tasks."web:coverage"]
+description = "Run WebUI coverage (lib layer, 80% lines)"
+run = "npm --prefix web run test:coverage"
+
+[tasks."test:rust"]
+description = "Run Rust unit, integration and E2E tests"
+depends = ["web:build"]
+run = "cargo test"
+
+[tasks.test]
+description = "Run secret scan, Rust tests and WebUI tests"
+depends = ["secrets", "test:rust", "web:test"]
+
+[tasks."coverage:rust"]
+description = "Rust coverage with an 80% line gate"
+depends = ["web:build"]
+run = "cargo llvm-cov --fail-under-lines 80"
+
+[tasks."coverage:web"]
+description = "WebUI coverage with an 80% line gate"
+run = "npm --prefix web run test:coverage"
+
+[tasks.coverage]
+description = "Coverage for Rust and WebUI"
+depends = ["coverage:rust", "coverage:web"]
+
+[tasks.e2e]
+description = "Run API end-to-end tests"
+depends = ["web:build"]
+run = "cargo test --test e2e_v1"
+
+[tasks.dev]
+description = "Run the development server"
+run = "cargo run -- serve"
+
+[tasks.build]
+description = "Build the WebUI and the release binary"
+depends = ["web:build"]
+run = "cargo build --release"
+
+[tasks."lint:rust"]
+description = "Clippy with warnings denied"
+run = "cargo clippy --all-targets -- -D warnings"
+
+[tasks."lint:web"]
+description = "Biome for TypeScript and React"
+run = "npm --prefix web run lint"
+
+[tasks."lint:gh"]
+description = "Validate GitHub Actions workflows"
+run = "actionlint"
+
+[tasks.lint]
+description = "Formatting, Clippy, Biome and workflow lint"
+depends = ["format:check", "lint:rust", "lint:web"]
+
+[tasks.format]
+description = "Format Rust sources"
+run = "cargo fmt"
+
+[tasks."format:check"]
+description = "Check Rust formatting"
+run = "cargo fmt --check"
+
+[tasks.secrets]
+description = "Scan git history and the workspace for leaked credentials"
+run = "gitleaks git --no-banner --redact"
+
+[tasks.check]
+description = "All pre-commit checks"
+depends = ["lint", "test", "e2e"]

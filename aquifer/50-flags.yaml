@@ -1,0 +1,20 @@
+apiVersion: rodvieirasilva.github.io/aquifer/v1
+kind: Flag
+metadata:
+  name: new-billing-ui
+  namespace: default
+spec:
+  type: boolean
+  default: false
+  enabled: true
+  rules:
+    - when:
+        consumer_kind: service
+        attributes:
+          region: us-east-1
+      value: true
+  rollout:
+    percentage: 25
+    value: true
+    bucket_by: consumer.id
+    salt: v1
