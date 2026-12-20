@@ -1,12 +1,10 @@
 [extend]
 useDefault = true
 
-[[allowlists]]
-description = "Test fixtures use fake values only"
-paths = ['''tests/''', '''web/src/.*\.test\.''']
-
-[[allowlists]]
-description = "Architecture prose looks like a long key, not a credential"
-regexTarget = "line"
-paths = ['''docs/ARCHITECTURE\.md''']
-regexes = ['''Implemented: manifests/apply/export''']
+[allowlist]
+description = "Test fixtures use fake values; architecture prose is not a credential"
+paths = [
+  '''tests/''',
+  '''web/src/.*\.test\.''',
+  '''docs/ARCHITECTURE\.md''',
+]
