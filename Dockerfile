@@ -11,6 +11,7 @@ FROM rust:1.99 AS build
 WORKDIR /app
 COPY Cargo.toml Cargo.lock ./
 COPY src ./src
+COPY docs ./docs
 RUN cargo build --release --locked
 
 FROM debian:bookworm-slim
