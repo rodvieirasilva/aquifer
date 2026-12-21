@@ -59,6 +59,8 @@ pub enum Command {
     Mcp,
     /// Diagnose configuration, database, key permissions and sources.
     Doctor,
+    /// Check a running server's /healthz endpoint (for containers).
+    Healthcheck(HealthcheckArgs),
     /// Generate or validate against the manifest JSON Schema.
     Schema(SchemaArgs),
     /// Print shell completions.
@@ -138,6 +140,9 @@ pub struct ReadArgs {
     pub namespace: Option<String>,
     #[arg(long)]
     pub reason: Option<String>,
+    /// Audit tag as key=value (repeatable).
+    #[arg(long = "tag", value_name = "KEY=VALUE")]
+    pub tag: Vec<String>,
     #[arg(short = 'o', long, default_value = "text")]
     pub output: String,
 }
@@ -225,6 +230,8 @@ pub enum SourceCommand {
     Test {
         name: Option<String>,
     },
+    /// Poll every source once now.
+    Sync,
 }
 
 #[derive(Debug, Args)]
@@ -244,6 +251,12 @@ pub enum FederationCommand {
 #[derive(Debug, Args)]
 pub struct CompletionsArgs {
     pub shell: clap_complete::Shell,
+}
+
+#[derive(Debug, Args)]
+pub struct HealthcheckArgs {
+    #[arg(long, env = "AQUIFER_URL", default_value = "http://127.0.0.1:8766")]
+    pub url: String,
 }
 
 #[derive(Debug, Args)]

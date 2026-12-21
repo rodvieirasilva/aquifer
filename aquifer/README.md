@@ -15,3 +15,7 @@ apply the manifests; sources just report unhealthy until reachable.
 
 No file here contains a secret value: sources are referenced and credentials use
 `env:`/`file:` references.
+
+`90-x-tags.yaml` shows metadata extensions: any extra metadata key must start
+with `x-` (for example `x-owner` or `x-cost-center`). Extensions are stored with
+the resource and come back out on `aquifer export`.

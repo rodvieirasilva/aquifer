@@ -68,6 +68,7 @@ pub async fn run(cli: Cli) -> anyhow::Result<()> {
         Command::Federation(args) => data::federation(&context, args),
         Command::Mcp => crate::mcp::run_stdio(context.load_config()?).await,
         Command::Doctor => doctor::doctor(&context).await,
+        Command::Healthcheck(args) => doctor::healthcheck(&args.url).await,
         Command::Schema(args) => schema_cmd::run(args),
         Command::Completions(args) => {
             doctor::completions(args);

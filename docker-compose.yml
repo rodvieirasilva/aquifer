@@ -1,0 +1,30 @@
+# Local container stack for Aquifer.
+#
+#   docker compose up -d --build
+#   docker compose logs -f
+#
+# State (database + master key) lives in ./data, mounted at /data.
+
+services:
+  aquifer:
+    build: .
+    image: ghcr.io/rodvieirasilva/aquifer:latest
+    container_name: aquifer
+    restart: unless-stopped
+    ports:
+      - "8766:8766"
+    volumes:
+      - ./data:/data
+    environment:
+      AQUIFER_BIND: 0.0.0.0:8766
+      AQUIFER_DB: /data/aquifer.db
+      AQUIFER_MASTER_KEY_FILE: /data/aquifer.key
+      AQUIFER_WEB_DIR: /opt/aquifer/web
+      AQUIFER_LOG: info
+      AQUIFER_LOG_FORMAT: json
+    healthcheck:
+      test: ["CMD", "aquifer", "healthcheck"]
+      interval: 30s
+      timeout: 5s
+      retries: 3
+      start_period: 10s

@@ -53,7 +53,7 @@ pub async fn doctor(context: &CliContext) -> anyhow::Result<()> {
     );
 
     for source in store.resource_list("Source", None)? {
-        match build(&source) {
+        match build(&source, &config.tls) {
             Ok(adapter) => {
                 let health = adapter.probe().await;
                 println!(
@@ -73,4 +73,15 @@ pub async fn doctor(context: &CliContext) -> anyhow::Result<()> {
 pub fn completions(args: CompletionsArgs) {
     let mut command = Cli::command();
     clap_complete::generate(args.shell, &mut command, "aquifer", &mut std::io::stdout());
+}
+
+/// Container healthcheck: exit 0 when `/healthz` answers 2xx.
+pub async fn healthcheck(url: &str) -> anyhow::Result<()> {
+    let url = format!("{}/healthz", url.trim_end_matches('/'));
+    let response = reqwest::get(&url).await?;
+    if response.status().is_success() {
+        Ok(())
+    } else {
+        anyhow::bail!("{url}: HTTP {}", response.status())
+    }
 }

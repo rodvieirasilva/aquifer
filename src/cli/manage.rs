@@ -8,7 +8,7 @@ use serde::Deserialize;
 
 use super::{CliContext, DeleteArgs, ExportArgs, FileArgs, GetArgs, TokenArgs, TokenCommand};
 use crate::domain::manifest::{
-    API_VERSION, Manifest, Metadata, ResourceKind, validate as validate_manifest,
+    API_VERSION, Manifest, ResourceKind, metadata_from_stored, validate as validate_manifest,
 };
 use crate::store::AuditEntry;
 
@@ -34,7 +34,7 @@ pub fn apply(context: &CliContext, args: FileArgs, dry_run: bool) -> anyhow::Res
     let local = context.open_local()?;
     let mut changed = 0;
     for manifest in &manifests {
-        let kind = validate_manifest(manifest)?;
+        let kind = crate::schema::validate_resource(&local.store, manifest)?;
         let existing = local.store.resource_get(
             kind.as_str(),
             &manifest.metadata.namespace,
@@ -42,7 +42,12 @@ pub fn apply(context: &CliContext, args: FileArgs, dry_run: bool) -> anyhow::Res
         )?;
         let action = match &existing {
             None => "create",
-            Some(resource) if resource.spec == manifest.spec => "unchanged",
+            Some(resource)
+                if resource.spec == manifest.spec
+                    && resource.metadata == manifest.metadata.to_value() =>
+            {
+                "unchanged"
+            }
             Some(_) => "update",
         };
         println!(
@@ -52,11 +57,12 @@ pub fn apply(context: &CliContext, args: FileArgs, dry_run: bool) -> anyhow::Res
             manifest.metadata.name
         );
         if !dry_run && action != "unchanged" {
-            local.store.resource_upsert(
+            local.store.resource_upsert_full(
                 kind.as_str(),
                 &manifest.metadata.namespace,
                 &manifest.metadata.name,
                 &manifest.spec,
+                &manifest.metadata.to_value(),
             )?;
             changed += 1;
         }
@@ -114,16 +120,19 @@ pub fn export(context: &CliContext, args: ExportArgs) -> anyhow::Result<()> {
         "Item",
         "Flag",
         "FederationPeer",
+        "Webhook",
+        "Retention",
+        "McpUpstream",
     ] {
         for resource in local.store.resource_list(kind, args.namespace.as_deref())? {
             manifests.push(Manifest {
                 api_version: API_VERSION.into(),
                 kind: resource.kind,
-                metadata: Metadata {
-                    name: resource.name,
-                    namespace: resource.namespace,
-                    labels: Default::default(),
-                },
+                metadata: metadata_from_stored(
+                    &resource.name,
+                    &resource.namespace,
+                    &resource.metadata,
+                ),
                 spec: resource.spec,
             });
         }

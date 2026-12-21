@@ -59,7 +59,6 @@ secret values in a report; use redacted reproductions.
   the static file handler.
 
 ## Known gaps (accepted for v0.1)
-
 - Federation uses bearer tokens instead of mTLS + RFC 8693 (ADR 0003).
 - No OIDC/SSO; local admin token only.
 - No rate limiting on auth attempts or reads yet.

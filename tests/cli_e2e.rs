@@ -49,9 +49,26 @@ fn cli_end_to_end() {
     assert!(consumers.status.success());
     assert!(stdout(&consumers).contains("billing-api"));
 
+    let consumer_one = run(
+        dir.path(),
+        &["get", "Consumer", "billing-api", "-o", "yaml"],
+    );
+    assert!(consumer_one.status.success());
+    assert!(stdout(&consumer_one).contains("kind: Consumer"));
+    assert!(stdout(&consumer_one).contains("name: billing-api"));
+
+    let flags_json = run(dir.path(), &["get", "Flag", "-o", "json"]);
+    assert!(flags_json.status.success());
+    assert!(stdout(&flags_json).contains("new-billing-ui"));
+
     let export = run(dir.path(), &["export", "-o", "yaml"]);
     assert!(export.status.success());
     assert!(stdout(&export).contains("kind: Source"));
+
+    let export_json = run(dir.path(), &["export", "-o", "json"]);
+    assert!(export_json.status.success());
+    assert!(stdout(&export_json).trim_start().starts_with('['));
+    assert!(stdout(&export_json).contains("\"kind\": \"Source\""));
 
     let token = run(
         dir.path(),
@@ -67,6 +84,7 @@ fn cli_end_to_end() {
     assert!(token.status.success(), "token: {}", stderr(&token));
     let token = stdout(&token).trim().to_string();
     assert!(token.starts_with("aq_"), "token: {token}");
+    let prefix = token.split('_').nth(1).unwrap().to_string();
 
     std::fs::write(
         dir.path().join(".env"),
@@ -131,6 +149,14 @@ fn cli_end_to_end() {
     );
     assert!(stdout(&source_test).contains("homelab-env"));
 
+    let source_sync = run(dir.path(), &["source", "sync"]);
+    assert!(
+        source_sync.status.success(),
+        "source sync: {}",
+        stderr(&source_sync)
+    );
+    assert!(stdout(&source_sync).contains("sources polled"));
+
     let federation = run(dir.path(), &["federation", "peers"]);
     assert!(federation.status.success());
     assert!(stdout(&federation).contains("edge"));
@@ -159,6 +185,15 @@ fn cli_end_to_end() {
 
     let tokens = run(dir.path(), &["token", "list"]);
     assert!(tokens.status.success());
+    assert!(stdout(&tokens).contains(&prefix));
+
+    let revoke = run(dir.path(), &["token", "revoke", &prefix]);
+    assert!(revoke.status.success());
+    assert!(stdout(&revoke).contains("\"revoked\":true"));
+
+    let revoke_again = run(dir.path(), &["token", "revoke", &prefix]);
+    assert!(revoke_again.status.success());
+    assert!(stdout(&revoke_again).contains("\"revoked\":false"));
 
     let completions = run(dir.path(), &["completions", "bash"]);
     assert!(completions.status.success());
@@ -166,10 +201,56 @@ fn cli_end_to_end() {
 
     let delete = run(dir.path(), &["delete", "Flag", "new-billing-ui"]);
     assert!(delete.status.success());
+    assert!(stdout(&delete).contains("deleted default/Flag/new-billing-ui"));
+
+    let schema_show = run(dir.path(), &["schema", "show"]);
+    assert!(schema_show.status.success());
+    assert!(stdout(&schema_show).contains("Aquifer manifest"));
+
+    let schema_dir = dir.path().join("schemas-out");
+    let schema_export = run(
+        dir.path(),
+        &["schema", "export", "--out", schema_dir.to_str().unwrap()],
+    );
+    assert!(schema_export.status.success());
+    assert!(schema_dir.join("manifest.schema.json").exists());
+
+    let schema_validate = run(dir.path(), &["schema", "validate", "-f", &examples]);
+    assert!(
+        schema_validate.status.success(),
+        "schema validate: {}",
+        stderr(&schema_validate)
+    );
+    assert!(stdout(&schema_validate).contains("ok"));
+
+    let help = run(dir.path(), &["--help"]);
+    assert!(help.status.success());
+    assert!(stdout(&help).contains("Usage"));
 
     let doctor = run(dir.path(), &["doctor"]);
     assert!(doctor.status.success(), "doctor: {}", stderr(&doctor));
     assert!(stdout(&doctor).contains("database: ok"));
+}
+
+#[test]
+fn cli_rejects_an_invalid_manifest() {
+    let dir = tempfile::tempdir().unwrap();
+    let bad = dir.path().join("bad.yaml");
+    std::fs::write(
+        &bad,
+        "apiVersion: rodvieirasilva.github.io/aquifer/v1\nkind: NotAKind\nmetadata:\n  name: broken\nspec: {}\n",
+    )
+    .unwrap();
+
+    let validate = run(dir.path(), &["validate", "-f", bad.to_str().unwrap()]);
+    assert!(!validate.status.success());
+    assert!(!stderr(&validate).is_empty());
+
+    let schema_validate = run(
+        dir.path(),
+        &["schema", "validate", "-f", bad.to_str().unwrap()],
+    );
+    assert!(!schema_validate.status.success());
 }
 
 #[test]

@@ -5,7 +5,7 @@
 # See .env.example.
 
 [server]
-bind = "127.0.0.1:8766"
+bind = "0.0.0.0:8766"
 public_url = "http://127.0.0.1:8766"
 web_dir = "web/dist"
 
@@ -23,6 +23,12 @@ master_key_file = "aquifer.key"
 # Reject manifests that inline secret-looking values.
 allow_inline_secrets = false
 
+[tls]
+# Outbound TLS defaults. Per-resource `tls:` blocks override them.
+# For homelab self-signed services prefer ca_file over verify = false.
+verify = true
+ca_file = ""
+
 [events]
 heartbeat_seconds = 15
 replay_capacity = 10000
@@ -30,6 +36,34 @@ resource_poll = "1s"
 
 [sources]
 poll_interval = "30s"
+
+[websocket]
+# `/v1/ws` exists either way; false rejects upgrades with 403.
+enabled = true
+ping_interval = "30s"
+# Largest accepted client message ("512kb", "1mb", ...).
+max_message_size = "1mb"
+# Browser origins allowed to upgrade. Empty means any origin.
+allowed_origins = []
+
+[protocols]
+# Global protocol matrix. Remove a name to disable it everywhere; a
+# Consumer/Source/Item can narrow it further with its own `protocols` list.
+enabled = ["http", "sse", "websocket", "mcp-http", "mcp-stdio", "federation", "cli"]
+
+[webhooks]
+enabled = true
+timeout = "5s"
+retries = 3
+# Destination CIDRs a webhook may reach. Tighten this on a shared network;
+# the default intentionally allows everything for homelabs.
+allowed_cidrs = ["0.0.0.0/0", "::/0"]
+
+[audit]
+# Defaults; a Retention resource can override per source and event.
+retention = "365d"
+access_retention = "90d"
+prune_interval = "1h"
 
 [logging]
 level = "info"

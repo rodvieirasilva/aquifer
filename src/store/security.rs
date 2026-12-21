@@ -441,6 +441,49 @@ impl Store {
     }
 }
 
+/// One audit row, reduced for retention decisions.
+#[derive(Debug, Clone)]
+pub struct AuditRow {
+    pub seq: i64,
+    pub ts: String,
+    pub action: String,
+    pub source: Option<String>,
+}
+
+impl Store {
+    pub fn audit_rows_before(&self, cutoff: &str, limit: usize) -> AppResult<Vec<AuditRow>> {
+        self.with_conn(|conn| {
+            let mut stmt = conn.prepare(
+                "SELECT seq, ts, action, source FROM audit_log
+                 WHERE ts < ?1 ORDER BY seq LIMIT ?2",
+            )?;
+            let rows = stmt
+                .query_map(params![cutoff, limit as i64], |row| {
+                    Ok(AuditRow {
+                        seq: row.get(0)?,
+                        ts: row.get(1)?,
+                        action: row.get(2)?,
+                        source: row.get(3)?,
+                    })
+                })?
+                .collect::<Result<Vec<_>, _>>()?;
+            Ok(rows)
+        })
+    }
+
+    pub fn audit_delete(&self, seqs: &[i64]) -> AppResult<usize> {
+        self.with_conn(|conn| {
+            let tx = conn.unchecked_transaction()?;
+            let mut deleted = 0;
+            for seq in seqs {
+                deleted += tx.execute("DELETE FROM audit_log WHERE seq = ?1", [seq])?;
+            }
+            tx.commit()?;
+            Ok(deleted)
+        })
+    }
+}
+
 /// Never return a stored hash to a caller by accident.
 impl Credential {
     pub fn public(&self) -> serde_json::Value {

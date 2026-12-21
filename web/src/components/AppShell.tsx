@@ -2,17 +2,21 @@ import { useNavigate, useRouterState } from '@tanstack/react-router';
 import {
   Activity,
   Blocks,
+  Clock,
   Database,
+  FileJson,
   Flag,
   KeyRound,
   LayoutDashboard,
   LogOut,
   Moon,
   Network,
+  Plug,
   ScrollText,
   Settings,
   ShieldCheck,
   Sun,
+  Webhook,
 } from 'lucide-react';
 import { useState } from 'react';
 import { Outlet } from '@tanstack/react-router';
@@ -30,6 +34,10 @@ const nav = [
   { to: '/policies', label: 'Policies', icon: Blocks },
   { to: '/flags', label: 'Flags', icon: Flag },
   { to: '/federation', label: 'Federation', icon: Network },
+  { to: '/webhooks', label: 'Webhooks', icon: Webhook },
+  { to: '/retention', label: 'Retention', icon: Clock },
+  { to: '/schemas', label: 'Schemas', icon: FileJson },
+  { to: '/mcp-upstreams', label: 'MCP upstreams', icon: Plug },
   { to: '/audit', label: 'Audit', icon: ScrollText },
   { to: '/settings', label: 'Settings', icon: Settings },
 ];

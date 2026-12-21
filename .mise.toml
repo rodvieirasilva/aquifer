@@ -8,7 +8,7 @@ actionlint = "latest"
 
 [env]
 RUST_LOG = "info"
-AQUIFER_BIND = "127.0.0.1:8766"
+AQUIFER_BIND = "0.0.0.0:8766"
 AQUIFER_DB = "./aquifer.db"
 AQUIFER_WEB_DIR = "./web/dist"
 
@@ -99,3 +99,77 @@ run = "gitleaks git --no-banner --redact"
 [tasks.check]
 description = "All pre-commit checks"
 depends = ["lint", "test", "e2e"]
+
+[tasks."examples:simple-hotreload"]
+description = "Bring the hot-reload demo up and leave it running"
+run = "./examples/simple-hotreload/up.sh"
+
+[tasks."examples:simple-hotreload:down"]
+description = "Stop the hot-reload demo"
+run = "./examples/simple-hotreload/down.sh"
+
+[tasks."examples:simple-hotreload:test"]
+description = "Assert the hot-reload demo and kill everything"
+run = "./examples/simple-hotreload/test.sh"
+
+[tasks."examples:simple-proxy"]
+description = "Bring the MCP proxy demo up (blocked endpoint) and leave it running"
+run = "./examples/simple-proxy/up.sh"
+
+[tasks."examples:simple-proxy:down"]
+description = "Stop the proxy demo"
+run = "./examples/simple-proxy/down.sh"
+
+[tasks."examples:simple-proxy:test"]
+description = "Assert the proxy blocks, then allows after a grant, and kill everything"
+run = "./examples/simple-proxy/test.sh"
+
+[tasks."examples:simple-webhook"]
+description = "Bring the webhook demo up and leave it running"
+run = "./examples/simple-webhook/up.sh"
+
+[tasks."examples:simple-webhook:down"]
+description = "Stop the webhook demo"
+run = "./examples/simple-webhook/down.sh"
+
+[tasks."examples:simple-webhook:test"]
+description = "Assert a Flag change delivers a signed webhook, then clean up"
+run = "./examples/simple-webhook/test.sh"
+
+[tasks."examples:simple-federation"]
+description = "Bring the two-instance federation demo up and leave it running"
+run = "./examples/simple-federation/up.sh"
+
+[tasks."examples:simple-federation:down"]
+description = "Stop the federation demo"
+run = "./examples/simple-federation/down.sh"
+
+[tasks."examples:simple-federation:test"]
+description = "Assert a federated read and both audit trails, then clean up"
+run = "./examples/simple-federation/test.sh"
+
+[tasks."examples:simple-agent-mcp"]
+description = "Drive aquifer mcp over stdio with a tiny agent"
+run = "./examples/simple-agent-mcp/test.sh"
+
+[tasks."examples:simple-agent-mcp:test"]
+description = "Assert the MCP stdio example"
+run = "./examples/simple-agent-mcp/test.sh"
+
+[tasks."examples:test"]
+description = "Run every example test"
+depends = [
+  "examples:simple-hotreload:test",
+  "examples:simple-proxy:test",
+  "examples:simple-webhook:test",
+  "examples:simple-federation:test",
+  "examples:simple-agent-mcp:test",
+]
+
+[tasks."examples:up"]
+description = "Start the hot-reload demo stack with Docker Compose"
+run = "./examples/simple-hotreload/demo.sh up"
+
+[tasks."examples:down"]
+description = "Stop the demo stack"
+run = "./examples/simple-hotreload/demo.sh down"

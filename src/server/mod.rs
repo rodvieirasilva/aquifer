@@ -4,8 +4,10 @@ pub mod auth;
 pub mod event_tail;
 pub mod events;
 pub mod poller;
+pub mod retention;
 pub mod routes;
 pub mod state;
+pub mod webhook;
 
 use crate::config::Config;
 
@@ -21,6 +23,12 @@ pub async fn serve(config: Config) -> anyhow::Result<()> {
 
     let poller = tokio::spawn(poller::run(state.clone()));
     let tail = tokio::spawn(event_tail::run(state.clone()));
+    let webhooks = state
+        .config
+        .webhooks
+        .enabled
+        .then(|| tokio::spawn(webhook::run(state.clone())));
+    let retention = tokio::spawn(retention::run(state.clone()));
     let app = routes::router(state.clone());
     let listener = tokio::net::TcpListener::bind(&state.config.server.bind).await?;
     tracing::info!(bind = %state.config.server.bind, "aquifer listening");
@@ -33,6 +41,10 @@ pub async fn serve(config: Config) -> anyhow::Result<()> {
     .await;
     poller.abort();
     tail.abort();
+    if let Some(webhooks) = webhooks {
+        webhooks.abort();
+    }
+    retention.abort();
     result?;
     Ok(())
 }

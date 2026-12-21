@@ -1,0 +1,38 @@
+apiVersion: rodvieirasilva.github.io/aquifer/v1
+kind: Source
+metadata:
+  name: edge-env
+  namespace: default
+spec:
+  type: env
+  files: [".env"]
+  prefix: edge
+---
+apiVersion: rodvieirasilva.github.io/aquifer/v1
+kind: Consumer
+metadata:
+  name: hub
+  namespace: default
+spec:
+  kind: peer
+  roles: [peer]
+---
+apiVersion: rodvieirasilva.github.io/aquifer/v1
+kind: Grant
+metadata:
+  name: hub-read
+  namespace: default
+spec:
+  consumer: hub
+  resource: edge
+  actions: [read]
+---
+apiVersion: rodvieirasilva.github.io/aquifer/v1
+kind: FederationPeer
+metadata:
+  name: hub
+  namespace: default
+spec:
+  endpoint: http://127.0.0.1:8842
+  paths: ["edge/*"]
+  direction: pull

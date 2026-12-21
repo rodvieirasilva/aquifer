@@ -5,19 +5,26 @@ pub mod data;
 pub mod decisions;
 pub mod events;
 pub mod federation;
+pub mod friendly;
+pub mod mcp_proxy;
+pub mod openapi;
 pub mod ops;
+pub mod resource_service;
 pub mod resources;
+pub mod schema_routes;
 pub mod source_admin;
+pub mod ws;
 
 use axum::Router;
 use axum::middleware;
 use axum::routing::{delete, get, post};
 use serde_json::Value;
 
-use super::auth::require_auth;
+use super::auth::{require_auth, require_protocol};
 use super::state::AppState;
 use crate::auth::AuthContext;
 use crate::error::AppResult;
+use crate::policy::{AccessRequest, Context, ResourceRef, authorize};
 use crate::store::AuditEntry;
 
 pub fn router(state: AppState) -> Router {
@@ -34,6 +41,9 @@ pub fn router(state: AppState) -> Router {
             "/resources/{kind}/one",
             get(resources::get).delete(resources::delete),
         )
+        .route("/schema", get(schema_routes::manifest))
+        .route("/schema/{kind}", get(schema_routes::spec))
+        .merge(friendly::router())
         .route("/sources/{name}/health", get(source_admin::health))
         .route("/sources/{name}/test", post(source_admin::test))
         .route("/apply", post(resources::apply))
@@ -48,9 +58,11 @@ pub fn router(state: AppState) -> Router {
         .route("/policy/explain", post(decisions::policy_check))
         .route("/flags/evaluate", post(decisions::flag_evaluate))
         .route("/events", get(events::stream))
+        .route("/ws", get(ws::handler))
         .route("/audit", get(audit::list))
         .route("/federation/read", post(federation::read))
         .route("/mcp", post(mcp_http))
+        .route("/mcp/proxy/{name}", post(mcp_proxy::proxy))
         .layer(middleware::from_fn_with_state(state.clone(), require_auth));
 
     let root: Router<AppState> = Router::new()
@@ -58,6 +70,8 @@ pub fn router(state: AppState) -> Router {
         .route("/readyz", get(ops::readyz))
         .route("/version", get(ops::version))
         .route("/metrics", get(ops::metrics))
+        .route("/openapi.json", get(openapi::spec))
+        .route("/docs", get(openapi::docs))
         .route("/.well-known/aquifer.json", get(ops::well_known))
         .nest("/v1", protected)
         .layer(tower_http::trace::TraceLayer::new_for_http());
@@ -167,11 +181,47 @@ pub fn publish_resource_event(
     state.events.publish(event_kind, namespace, path, None);
 }
 
+/// Whether `auth` may see `event` over `protocol`, using the read policy.
+pub fn event_visible(
+    state: &AppState,
+    auth: &AuthContext,
+    protocol: &str,
+    event: &super::events::Event,
+) -> bool {
+    if auth.is_admin() {
+        return true;
+    }
+    let Some(path) = &event.path else {
+        // Metadata-only events carry no secret path.
+        return true;
+    };
+    authorize(
+        &state.store,
+        &AccessRequest {
+            principal: super::auth::principal_from_auth(auth),
+            action: "read".into(),
+            resource: ResourceRef {
+                path: path.clone(),
+                namespace: event.namespace.clone(),
+                source: event.source.clone(),
+                sensitive: true,
+            },
+            context: Context {
+                protocol: Some(protocol.to_string()),
+                ..Default::default()
+            },
+        },
+    )
+    .map(|decision| decision.allowed)
+    .unwrap_or(false)
+}
+
 async fn mcp_http(
     axum::extract::State(state): axum::extract::State<AppState>,
     axum::Extension(auth): axum::Extension<crate::auth::AuthContext>,
     axum::Json(request): axum::Json<Value>,
 ) -> AppResult<axum::Json<Value>> {
+    require_protocol(&state, &auth, "mcp-http")?;
     match crate::mcp::handle_http(&state, &auth, request).await {
         Some(response) => Ok(axum::Json(response)),
         None => Ok(axum::Json(

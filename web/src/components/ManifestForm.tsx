@@ -2,6 +2,8 @@ import { useQueryClient } from '@tanstack/react-query';
 import { Check, ChevronDown, Play } from 'lucide-react';
 import { useState } from 'react';
 import { api } from '../lib/api';
+import { LANGUAGES, type Language } from '../lib/highlight';
+import { CodeEditor } from './CodeEditor';
 
 /** JSON manifest editor. The API accepts the same Manifest shape as the CLI. */
 export function ManifestForm({
@@ -15,9 +17,19 @@ export function ManifestForm({
 }) {
   const [open, setOpen] = useState(false);
   const [text, setText] = useState(template);
+  const [language, setLanguage] = useState<Language>('json');
   const [status, setStatus] = useState<string | null>(null);
   const [error, setError] = useState<string | null>(null);
   const queryClient = useQueryClient();
+
+  let parseError: string | null = null;
+  if (language === 'json') {
+    try {
+      JSON.parse(text);
+    } catch (err) {
+      parseError = err instanceof Error ? err.message : String(err);
+    }
+  }
 
   const submit = async () => {
     setError(null);
@@ -48,15 +60,41 @@ export function ManifestForm({
       </button>
       {open && (
         <div className="space-y-2 border-t border-slate-200 p-4 dark:border-slate-800">
-          <textarea
-            aria-label={`${kind} manifest JSON`}
-            className="ui-input custom-scroll h-64 font-mono text-xs"
-            spellCheck={false}
+          <div className="flex items-center justify-between gap-2">
+            <span className="ui-text-muted text-xs">Format</span>
+            <select
+              aria-label="editor format"
+              className="ui-input w-28"
+              value={language}
+              onChange={(event) => setLanguage(event.target.value as Language)}
+            >
+              {LANGUAGES.map((entry) => (
+                <option key={entry.id} value={entry.id}>
+                  {entry.label}
+                </option>
+              ))}
+            </select>
+          </div>
+          <CodeEditor
             value={text}
-            onChange={(event) => setText(event.target.value)}
+            onChange={setText}
+            language={language}
+            height="18rem"
+            ariaLabel={`${kind} manifest editor`}
           />
+          {language !== 'json' && (
+            <p className="ui-text-muted text-xs">
+              ENV, YAML, TOML, INI and Text are for drafting and highlighting; Apply needs a JSON manifest.
+            </p>
+          )}
+          {parseError && <p className="ui-danger text-xs">JSON: {parseError}</p>}
           <div className="flex flex-wrap items-center gap-3">
-            <button type="button" className="ui-btn-primary" onClick={() => void submit()}>
+            <button
+              type="button"
+              className="ui-btn-primary"
+              disabled={language !== 'json' || parseError !== null}
+              onClick={() => void submit()}
+            >
               <Play size={14} /> Apply
             </button>
             {status && (

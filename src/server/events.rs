@@ -20,6 +20,52 @@ pub struct Event {
     pub at: String,
 }
 
+/// Prefix/kind filter shared by SSE and WebSocket subscribers.
+#[derive(Debug, Clone, Default)]
+pub struct EventFilter {
+    pub prefix: Option<String>,
+    pub kinds: Option<Vec<String>>,
+}
+
+impl EventFilter {
+    pub fn new(prefix: Option<String>, kinds: Option<Vec<String>>) -> Self {
+        let prefix = prefix.filter(|p| !p.trim().is_empty());
+        let kinds = kinds
+            .map(|kinds| {
+                kinds
+                    .into_iter()
+                    .map(|kind| kind.trim().to_string())
+                    .filter(|kind| !kind.is_empty())
+                    .collect::<Vec<_>>()
+            })
+            .filter(|kinds| !kinds.is_empty());
+        Self { prefix, kinds }
+    }
+
+    /// Parse the SSE query form: `kinds` is comma-separated.
+    pub fn from_csv(prefix: Option<String>, kinds: Option<String>) -> Self {
+        Self::new(
+            prefix,
+            kinds.map(|raw| raw.split(',').map(str::to_string).collect()),
+        )
+    }
+
+    pub fn matches(&self, event: &Event) -> bool {
+        if let Some(prefix) = &self.prefix
+            && let Some(path) = &event.path
+            && !path.starts_with(prefix)
+        {
+            return false;
+        }
+        if let Some(kinds) = &self.kinds
+            && !kinds.iter().any(|kind| kind == &event.kind)
+        {
+            return false;
+        }
+        true
+    }
+}
+
 #[derive(Clone)]
 pub struct EventHub {
     sender: broadcast::Sender<Event>,
@@ -91,5 +137,39 @@ mod tests {
         let replay = hub.replay_after(a.id);
         assert_eq!(replay.len(), 2);
         assert_eq!(replay[0].path.as_deref(), Some("b"));
+    }
+
+    fn event(kind: &str, path: Option<&str>) -> Event {
+        Event {
+            id: 1,
+            kind: kind.into(),
+            namespace: "default".into(),
+            path: path.map(str::to_string),
+            source: Some("env".into()),
+            at: "2026-01-01T00:00:00Z".into(),
+        }
+    }
+
+    #[test]
+    fn filter_matches_prefix_and_kinds() {
+        let filter = EventFilter::new(Some("apps/".into()), Some(vec!["item.changed".into()]));
+        assert!(filter.matches(&event("item.changed", Some("apps/x"))));
+        assert!(!filter.matches(&event("item.changed", Some("other/x"))));
+        assert!(!filter.matches(&event("flag.changed", Some("apps/x"))));
+        // Metadata-only events have no path and pass the prefix check.
+        assert!(filter.matches(&event("item.changed", None)));
+
+        let by_kind = EventFilter::from_csv(None, Some("flag.changed".into()));
+        assert!(by_kind.matches(&event("flag.changed", None)));
+        assert!(!by_kind.matches(&event("item.changed", None)));
+        assert!(EventFilter::default().matches(&event("anything", None)));
+    }
+
+    #[test]
+    fn empty_filter_values_mean_no_restriction() {
+        let filter = EventFilter::from_csv(Some(String::new()), Some(" , ".into()));
+        assert!(filter.prefix.is_none());
+        assert!(filter.kinds.is_none());
+        assert!(filter.matches(&event("anything", Some("apps/x"))));
     }
 }

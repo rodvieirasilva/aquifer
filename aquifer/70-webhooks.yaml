@@ -1,0 +1,18 @@
+apiVersion: rodvieirasilva.github.io/aquifer/v1
+kind: Webhook
+metadata:
+  name: billing-notify
+  namespace: default
+spec:
+  url: https://hooks.example.invalid/aquifer
+  events: ["item.changed", "flag.changed"]
+  prefix: apps/billing
+  credential_ref: env:AQUIFER_WEBHOOK_SECRET
+  enabled: true
+  # Optional: custom headers and payload. Values may use placeholders:
+  # {{webhook}}, {{delivery_id}}, {{instance_id}}, {{event.id}}, {{event.kind}},
+  # {{event.namespace}}, {{event.path}}, {{event.source}}, {{event.at}}.
+  # headers:
+  #   x-owner: platform
+  #   x-environment: "{{event.namespace}}"
+  # payload_template: '{"kind":"{{event.kind}}","path":"{{event.path}}"}'

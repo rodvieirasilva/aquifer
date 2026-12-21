@@ -8,11 +8,12 @@ use serde_json::{Value, json};
 
 use crate::auth::AuthContext;
 use crate::domain::manifest::{
-    API_VERSION, Manifest, Metadata, ResourceKind, validate as validate_manifest,
+    API_VERSION, Manifest, ResourceKind, metadata_from_stored, validate as validate_manifest,
 };
-use crate::error::{AppError, AppResult};
-use crate::server::auth::{require_admin, require_manage};
-use crate::server::routes::{audit, publish_resource_event};
+use crate::error::AppResult;
+use crate::server::auth::require_admin;
+use crate::server::routes::audit;
+use crate::server::routes::resource_service::{self, canonical_kind};
 use crate::server::state::AppState;
 use crate::store::Resource;
 
@@ -34,10 +35,8 @@ pub struct ApplyBody {
     pub prune: bool,
 }
 
-fn canonical_kind(raw: &str) -> AppResult<String> {
-    ResourceKind::parse(raw)
-        .map(|kind| kind.as_str().to_string())
-        .ok_or_else(|| AppError::BadRequest(format!("unknown kind '{raw}'")))
+fn namespace_or_default(namespace: Option<String>) -> String {
+    namespace.unwrap_or_else(|| "default".into())
 }
 
 pub async fn list(
@@ -46,12 +45,8 @@ pub async fn list(
     Path(kind): Path<String>,
     Query(query): Query<NamespaceQuery>,
 ) -> AppResult<Json<Value>> {
-    require_admin(&auth)?;
     let kind = canonical_kind(&kind)?;
-    let items = state
-        .store
-        .resource_list(&kind, query.namespace.as_deref())?;
-    Ok(Json(json!({"kind": kind, "items": items})))
+    resource_service::list_kind(&state, &auth, &kind, query.namespace.as_deref())
 }
 
 pub async fn get(
@@ -60,14 +55,9 @@ pub async fn get(
     Path(kind): Path<String>,
     Query(query): Query<OneQuery>,
 ) -> AppResult<Json<Resource>> {
-    require_admin(&auth)?;
     let kind = canonical_kind(&kind)?;
-    let namespace = query.namespace.unwrap_or_else(|| "default".into());
-    state
-        .store
-        .resource_get(&kind, &namespace, &query.name)?
-        .map(Json)
-        .ok_or_else(|| AppError::NotFound(format!("{namespace}/{kind}/{}", query.name)))
+    let namespace = namespace_or_default(query.namespace);
+    resource_service::get_kind(&state, &auth, &kind, &namespace, &query.name)
 }
 
 pub async fn upsert(
@@ -76,39 +66,8 @@ pub async fn upsert(
     Path(kind): Path<String>,
     Json(manifest): Json<Manifest>,
 ) -> AppResult<Json<Resource>> {
-    require_manage(&auth)?;
     let expected = canonical_kind(&kind)?;
-    let actual = validate_manifest(&manifest)?;
-    if actual.as_str() != expected {
-        return Err(AppError::BadRequest(format!(
-            "manifest kind '{}' does not match route kind '{expected}'",
-            actual.as_str()
-        )));
-    }
-    let resource = state.store.resource_upsert(
-        actual.as_str(),
-        &manifest.metadata.namespace,
-        &manifest.metadata.name,
-        &manifest.spec,
-    )?;
-    audit(
-        &state,
-        &auth,
-        "resource.upsert",
-        Some(&resource.id()),
-        "allow",
-        None,
-        None,
-        json!({"revision": resource.revision}),
-    )?;
-    publish_resource_event(
-        &state,
-        actual.as_str(),
-        &resource.namespace,
-        &resource.name,
-        false,
-    );
-    Ok(Json(resource))
+    resource_service::upsert_kind(&state, &auth, Some(&expected), manifest)
 }
 
 pub async fn delete(
@@ -117,30 +76,9 @@ pub async fn delete(
     Path(kind): Path<String>,
     Query(query): Query<OneQuery>,
 ) -> AppResult<(StatusCode, Json<Value>)> {
-    require_manage(&auth)?;
     let kind = canonical_kind(&kind)?;
-    let namespace = query.namespace.unwrap_or_else(|| "default".into());
-    let deleted = state
-        .store
-        .resource_delete(&kind, &namespace, &query.name)?;
-    if !deleted {
-        return Err(AppError::NotFound(format!(
-            "{namespace}/{kind}/{}",
-            query.name
-        )));
-    }
-    audit(
-        &state,
-        &auth,
-        "resource.delete",
-        Some(&format!("{namespace}/{kind}/{}", query.name)),
-        "allow",
-        None,
-        None,
-        json!({}),
-    )?;
-    publish_resource_event(&state, &kind, &namespace, &query.name, true);
-    Ok((StatusCode::OK, Json(json!({"deleted": true}))))
+    let namespace = namespace_or_default(query.namespace);
+    resource_service::delete_kind(&state, &auth, &kind, &namespace, &query.name)
 }
 
 pub async fn apply(
@@ -148,17 +86,18 @@ pub async fn apply(
     Extension(auth): Extension<AuthContext>,
     Json(body): Json<ApplyBody>,
 ) -> AppResult<Json<Value>> {
-    require_manage(&auth)?;
+    crate::server::auth::require_manage(&auth)?;
     let mut applied = Vec::new();
     for manifest in &body.manifests {
-        let kind = validate_manifest(manifest)?;
-        let resource = state.store.resource_upsert(
+        let kind = crate::schema::validate_resource(&state.store, manifest)?;
+        let resource = state.store.resource_upsert_full(
             kind.as_str(),
             &manifest.metadata.namespace,
             &manifest.metadata.name,
             &manifest.spec,
+            &manifest.metadata.to_value(),
         )?;
-        publish_resource_event(
+        crate::server::routes::publish_resource_event(
             &state,
             kind.as_str(),
             &resource.namespace,
@@ -188,10 +127,10 @@ pub async fn plan(
     Extension(auth): Extension<AuthContext>,
     Json(body): Json<ApplyBody>,
 ) -> AppResult<Json<Value>> {
-    require_manage(&auth)?;
+    crate::server::auth::require_manage(&auth)?;
     let mut changes = Vec::new();
     for manifest in &body.manifests {
-        let kind = validate_manifest(manifest)?;
+        let kind = crate::schema::validate_resource(&state.store, manifest)?;
         let existing = state.store.resource_get(
             kind.as_str(),
             &manifest.metadata.namespace,
@@ -199,7 +138,12 @@ pub async fn plan(
         )?;
         let action = match &existing {
             None => "create",
-            Some(resource) if resource.spec == manifest.spec => "unchanged",
+            Some(resource)
+                if resource.spec == manifest.spec
+                    && resource.metadata == manifest.metadata.to_value() =>
+            {
+                "unchanged"
+            }
             Some(_) => "update",
         };
         changes.push(json!({
@@ -219,20 +163,10 @@ pub async fn export(
 ) -> AppResult<Json<Value>> {
     require_admin(&auth)?;
     let mut manifests = Vec::new();
-    for kind in [
-        "Namespace",
-        "Source",
-        "Consumer",
-        "Role",
-        "Grant",
-        "Policy",
-        "Item",
-        "Flag",
-        "FederationPeer",
-    ] {
+    for kind in ResourceKind::ALL {
         for resource in state
             .store
-            .resource_list(kind, query.namespace.as_deref())?
+            .resource_list(kind.as_str(), query.namespace.as_deref())?
         {
             manifests.push(to_manifest(resource));
         }
@@ -262,11 +196,7 @@ fn to_manifest(resource: Resource) -> Manifest {
     Manifest {
         api_version: API_VERSION.into(),
         kind: resource.kind,
-        metadata: Metadata {
-            name: resource.name,
-            namespace: resource.namespace,
-            labels: Default::default(),
-        },
+        metadata: metadata_from_stored(&resource.name, &resource.namespace, &resource.metadata),
         spec: resource.spec,
     }
 }
@@ -291,7 +221,13 @@ fn prune(state: &AppState, manifests: &[Manifest]) -> AppResult<()> {
                 state
                     .store
                     .resource_delete(&kind, &namespace, &resource.name)?;
-                publish_resource_event(state, &kind, &namespace, &resource.name, true);
+                crate::server::routes::publish_resource_event(
+                    state,
+                    &kind,
+                    &namespace,
+                    &resource.name,
+                    true,
+                );
             }
         }
     }

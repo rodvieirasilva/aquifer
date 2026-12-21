@@ -1,0 +1,9 @@
+apiVersion: rodvieirasilva.github.io/aquifer/v1
+kind: Grant
+metadata:
+  name: demo-read
+  namespace: default
+spec:
+  consumer: demo-web
+  resource: apps/demo
+  actions: [read, watch]

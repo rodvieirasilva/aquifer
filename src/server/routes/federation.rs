@@ -13,9 +13,9 @@ use crate::auth::AuthContext;
 use crate::domain::manifest::FederationPeerSpec;
 use crate::error::{AppError, AppResult};
 use crate::policy::path_allows;
-use crate::server::auth::principal_from_auth;
+use crate::server::auth::{principal_from_auth, require_protocol};
 use crate::server::routes::audit;
-use crate::server::routes::data::{decide, read_value, resolve_target};
+use crate::server::routes::data::{decide, protocol_denial, read_value, resolve_target};
 use crate::server::state::AppState;
 
 #[derive(Debug, Deserialize)]
@@ -42,6 +42,7 @@ pub async fn read(
     headers: HeaderMap,
     Json(body): Json<FederationReadRequest>,
 ) -> AppResult<Json<Value>> {
+    require_protocol(&state, &auth, "federation")?;
     if !auth.is_peer() {
         return Err(AppError::Forbidden("peer credential required".into()));
     }
@@ -108,6 +109,11 @@ pub async fn read(
             }
         };
         entry.sensitive = resolved.sensitive;
+        if let Some(reason) = protocol_denial(&state, &resolved, "federation") {
+            entry.reason = reason;
+            entries.push(entry);
+            continue;
+        }
         let decision = decide(
             &state,
             &principal,
@@ -116,6 +122,7 @@ pub async fn read(
             resolved.sensitive,
             "read",
             addr.ip(),
+            "federation",
         )?;
         audit(
             &state,
@@ -132,7 +139,7 @@ pub async fn read(
             entries.push(entry);
             continue;
         }
-        match read_value(&resolved).await {
+        match read_value(&state, &resolved).await {
             Ok(secret) => {
                 entry.allowed = true;
                 entry.reason = "ok".into();

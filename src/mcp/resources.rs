@@ -64,14 +64,21 @@ pub fn definitions() -> Vec<Value> {
             "create_resource",
             "Create a resource",
             "Create or replace a resource. Admin only, audited, hot-reloaded.",
-            json!({"spec": {"type": "object", "description": "Kind-specific spec."}}),
+            json!({
+                "spec": {"type": "object", "description": "Kind-specific spec."},
+                "metadata": {"type": "object", "description": "Optional metadata: labels and x- extensions."}
+            }),
             false,
         ),
         crud(
             "update_resource",
             "Update a resource",
             "Update a resource, optionally guarded by expected_revision. Admin only.",
-            json!({"spec": {"type": "object"}, "expected_revision": {"type": "integer"}}),
+            json!({
+                "spec": {"type": "object"},
+                "metadata": {"type": "object", "description": "Optional metadata: labels and x- extensions."},
+                "expected_revision": {"type": "integer"}
+            }),
             false,
         ),
         crud(
@@ -133,9 +140,14 @@ pub async fn call(
                     current.revision
                 )));
             }
-            let stored = state
-                .store
-                .resource_upsert(kind.as_str(), &namespace, &name, &spec)?;
+            let metadata = metadata_value(&args, &namespace, &name);
+            let stored = state.store.resource_upsert_full(
+                kind.as_str(),
+                &namespace,
+                &name,
+                &spec,
+                &metadata,
+            )?;
             record(state, principal, &name, &stored, false)?;
             Ok(serde_json::to_value(stored).unwrap_or(Value::Null))
         }
@@ -175,11 +187,12 @@ pub async fn call(
                 let manifest: Manifest = serde_json::from_value(value)
                     .map_err(|err| AppError::BadRequest(format!("invalid manifest: {err}")))?;
                 let kind = validate(&manifest)?;
-                let stored = state.store.resource_upsert(
+                let stored = state.store.resource_upsert_full(
                     kind.as_str(),
                     &manifest.metadata.namespace,
                     &manifest.metadata.name,
                     &manifest.spec,
+                    &manifest.metadata.to_value(),
                 )?;
                 publish_resource_event(
                     state,
@@ -223,6 +236,20 @@ fn kind(args: &Value) -> AppResult<ResourceKind> {
         .and_then(Value::as_str)
         .ok_or_else(|| AppError::BadRequest("missing 'kind'".into()))?;
     ResourceKind::parse(raw).ok_or_else(|| AppError::BadRequest(format!("unknown kind '{raw}'")))
+}
+
+/// Metadata for create/update calls: the optional `metadata` argument plus the
+/// resource identity, so export can round-trip it.
+fn metadata_value(args: &Value, namespace: &str, name: &str) -> Value {
+    let mut metadata = args.get("metadata").cloned().unwrap_or_else(|| json!({}));
+    if !metadata.is_object() {
+        metadata = json!({});
+    }
+    if let Some(object) = metadata.as_object_mut() {
+        object.insert("name".into(), json!(name));
+        object.insert("namespace".into(), json!(namespace));
+    }
+    metadata
 }
 
 fn identity(args: &Value) -> AppResult<(ResourceKind, String, String)> {
@@ -281,6 +308,7 @@ fn auth_from(principal: &Principal) -> AuthContext {
         attributes: principal.attributes.clone(),
         scopes: Vec::new(),
         credential_id: "mcp".into(),
+        protocols: Vec::new(),
     }
 }
 
@@ -292,7 +320,7 @@ pub fn manifest_for(kind: &ResourceKind, namespace: &str, name: &str, spec: Valu
         metadata: Metadata {
             name: name.into(),
             namespace: namespace.into(),
-            labels: Default::default(),
+            ..Default::default()
         },
         spec,
     }

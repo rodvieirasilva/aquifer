@@ -11,8 +11,13 @@ pub struct Config {
     pub database: DatabaseConfig,
     pub auth: AuthConfig,
     pub security: SecurityConfig,
+    pub tls: TlsConfig,
     pub events: EventsConfig,
+    pub webhooks: WebhooksConfig,
+    pub websocket: WebSocketConfig,
+    pub protocols: ProtocolsConfig,
     pub sources: SourcesConfig,
+    pub audit: AuditConfig,
     pub logging: LoggingConfig,
 }
 
@@ -60,6 +65,117 @@ pub struct SourcesConfig {
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
 #[serde(default)]
+pub struct WebhooksConfig {
+    pub enabled: bool,
+    /// Per-attempt HTTP timeout.
+    pub timeout: String,
+    pub retries: u32,
+    /// Destination CIDRs a webhook may reach. Empty means any address.
+    pub allowed_cidrs: Vec<String>,
+}
+
+impl Default for WebhooksConfig {
+    fn default() -> Self {
+        Self {
+            enabled: true,
+            timeout: "5s".into(),
+            retries: 3,
+            allowed_cidrs: vec!["0.0.0.0/0".into(), "::/0".into()],
+        }
+    }
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
+#[serde(default)]
+pub struct WebSocketConfig {
+    /// Whether `/v1/ws` upgrades. The route exists either way.
+    pub enabled: bool,
+    /// Interval between server ping frames.
+    pub ping_interval: String,
+    /// Largest accepted message, e.g. `1mb`.
+    pub max_message_size: String,
+    /// Origins allowed to upgrade; empty means any origin.
+    pub allowed_origins: Vec<String>,
+}
+
+impl Default for WebSocketConfig {
+    fn default() -> Self {
+        Self {
+            enabled: true,
+            ping_interval: "30s".into(),
+            max_message_size: "1mb".into(),
+            allowed_origins: Vec::new(),
+        }
+    }
+}
+
+/// Which delivery protocols this instance exposes at all.
+#[derive(Debug, Clone, Serialize, Deserialize)]
+#[serde(default)]
+pub struct ProtocolsConfig {
+    pub enabled: Vec<String>,
+}
+
+pub const DEFAULT_PROTOCOLS: &[&str] = &[
+    "http",
+    "sse",
+    "websocket",
+    "mcp-http",
+    "mcp-stdio",
+    "federation",
+    "cli",
+];
+
+impl Default for ProtocolsConfig {
+    fn default() -> Self {
+        Self {
+            enabled: DEFAULT_PROTOCOLS.iter().map(|p| p.to_string()).collect(),
+        }
+    }
+}
+
+/// Outbound TLS defaults. Per-resource `tls:` overrides them.
+#[derive(Debug, Clone, Serialize, Deserialize)]
+#[serde(default)]
+pub struct TlsConfig {
+    /// Verify upstream certificates. Set false only for trusted homelab hosts.
+    pub verify: bool,
+    /// PEM CA bundle for private CAs (preferred over `verify = false`).
+    pub ca_file: String,
+}
+
+impl Default for TlsConfig {
+    fn default() -> Self {
+        Self {
+            verify: true,
+            ca_file: String::new(),
+        }
+    }
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
+#[serde(default)]
+pub struct AuditConfig {
+    /// Keep general audit rows for this long.
+    pub retention: String,
+    /// Keep access rows (read, bundle, policy.check, federation.read).
+    pub access_retention: String,
+    /// How often the prune loop runs.
+    pub prune_interval: String,
+}
+
+impl Default for AuditConfig {
+    fn default() -> Self {
+        Self {
+            retention: "365d".into(),
+            access_retention: "90d".into(),
+            prune_interval: "1h".into(),
+        }
+    }
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
+#[serde(default)]
 pub struct LoggingConfig {
     pub level: String,
     pub format: String,
@@ -68,7 +184,7 @@ pub struct LoggingConfig {
 impl Default for ServerConfig {
     fn default() -> Self {
         Self {
-            bind: "127.0.0.1:8766".into(),
+            bind: "0.0.0.0:8766".into(),
             public_url: "http://127.0.0.1:8766".into(),
             web_dir: PathBuf::from("web/dist"),
         }
@@ -177,6 +293,37 @@ impl Config {
     pub fn resource_poll(&self) -> std::time::Duration {
         parse_duration(&self.events.resource_poll).unwrap_or(std::time::Duration::from_secs(1))
     }
+
+    pub fn webhook_timeout(&self) -> std::time::Duration {
+        parse_duration(&self.webhooks.timeout).unwrap_or(std::time::Duration::from_secs(5))
+    }
+
+    pub fn websocket_ping_interval(&self) -> std::time::Duration {
+        parse_duration(&self.websocket.ping_interval).unwrap_or(std::time::Duration::from_secs(30))
+    }
+
+    pub fn websocket_max_message_size(&self) -> usize {
+        parse_size(&self.websocket.max_message_size).unwrap_or(1024 * 1024)
+    }
+
+    /// Whether the global protocol matrix exposes `protocol`.
+    pub fn protocol_enabled(&self, protocol: &str) -> bool {
+        self.protocols.enabled.iter().any(|p| p == protocol)
+    }
+
+    pub fn audit_retention(&self) -> std::time::Duration {
+        parse_duration(&self.audit.retention)
+            .unwrap_or(std::time::Duration::from_secs(365 * 86_400))
+    }
+
+    pub fn access_retention(&self) -> std::time::Duration {
+        parse_duration(&self.audit.access_retention)
+            .unwrap_or(std::time::Duration::from_secs(90 * 86_400))
+    }
+
+    pub fn audit_prune_interval(&self) -> std::time::Duration {
+        parse_duration(&self.audit.prune_interval).unwrap_or(std::time::Duration::from_secs(3600))
+    }
 }
 
 /// Parse durations like `30s`, `5m`, `12h`, `7d`.
@@ -192,6 +339,22 @@ pub fn parse_duration(raw: &str) -> Option<std::time::Duration> {
         _ => return None,
     };
     Some(std::time::Duration::from_secs(seconds))
+}
+
+/// Parse byte sizes like `512b`, `64kb`, `1mb`, `2gb`.
+pub fn parse_size(raw: &str) -> Option<usize> {
+    let raw = raw.trim().to_ascii_lowercase();
+    let split = raw.find(|c: char| !c.is_ascii_digit()).unwrap_or(raw.len());
+    let (num, unit) = raw.split_at(split);
+    let value: u64 = num.parse().ok()?;
+    let multiplier: u64 = match unit.trim() {
+        "" | "b" => 1,
+        "k" | "kb" => 1024,
+        "m" | "mb" => 1024 * 1024,
+        "g" | "gb" => 1024 * 1024 * 1024,
+        _ => return None,
+    };
+    usize::try_from(value.checked_mul(multiplier)?).ok()
 }
 
 /// Create a 32-byte master key (base64url) with 0600 permissions if missing.
@@ -234,8 +397,26 @@ mod tests {
     #[test]
     fn defaults_are_sane() {
         let config = Config::default();
-        assert_eq!(config.server.bind, "127.0.0.1:8766");
+        assert_eq!(config.server.bind, "0.0.0.0:8766");
         assert_eq!(config.events.heartbeat_seconds, 15);
         assert_eq!(config.token_ttl().as_secs(), 720 * 3600);
+        assert!(config.websocket.enabled);
+        assert_eq!(config.websocket_max_message_size(), 1024 * 1024);
+        assert_eq!(config.websocket_ping_interval().as_secs(), 30);
+        for protocol in DEFAULT_PROTOCOLS {
+            assert!(config.protocol_enabled(protocol), "{protocol}");
+        }
+        assert!(!config.protocol_enabled("carrier-pigeon"));
+    }
+
+    #[test]
+    fn sizes_parse() {
+        assert_eq!(parse_size("512"), Some(512));
+        assert_eq!(parse_size("512b"), Some(512));
+        assert_eq!(parse_size("64kb"), Some(64 * 1024));
+        assert_eq!(parse_size("1mb"), Some(1024 * 1024));
+        assert_eq!(parse_size("2 GB"), Some(2 * 1024 * 1024 * 1024));
+        assert!(parse_size("big").is_none());
+        assert!(parse_size("1tb").is_none());
     }
 }

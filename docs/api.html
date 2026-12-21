@@ -1,0 +1,161 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8" />
+<meta name="viewport" content="width=device-width, initial-scale=1" />
+<title>Aquifer API reference</title>
+<style>
+  :root {
+    color-scheme: light dark;
+    --bg: #f8fafc; --panel: #ffffff; --text: #0f172a; --muted: #64748b;
+    --line: #e2e8f0; --accent: #2563eb;
+    --get: #059669; --post: #2563eb; --put: #d97706; --patch: #7c3aed; --delete: #dc2626;
+  }
+  @media (prefers-color-scheme: dark) {
+    :root { --bg: #020617; --panel: #0f172a; --text: #e2e8f0; --muted: #94a3b8; --line: #1e293b; --accent: #60a5fa; }
+  }
+  * { box-sizing: border-box; }
+  body { margin: 0; background: var(--bg); color: var(--text);
+    font: 15px/1.55 ui-sans-serif, system-ui, -apple-system, "Segoe UI", sans-serif; }
+  header { padding: 2rem 1.5rem 1rem; max-width: 72rem; margin: 0 auto; }
+  h1 { margin: 0 0 .25rem; font-size: 1.5rem; letter-spacing: -.02em; }
+  h2 { font-size: .8rem; text-transform: uppercase; letter-spacing: .08em; color: var(--muted);
+    margin: 2rem 0 .5rem; }
+  main { max-width: 72rem; margin: 0 auto; padding: 0 1.5rem 4rem; }
+  p { margin: .25rem 0; }
+  .muted { color: var(--muted); }
+  code, pre { font-family: ui-monospace, SFMono-Regular, Menlo, monospace; font-size: .8rem; }
+  .toolbar { display: flex; gap: .5rem; flex-wrap: wrap; align-items: center; margin-top: 1rem; }
+  input[type="search"] { flex: 1 1 18rem; padding: .5rem .75rem; border: 1px solid var(--line);
+    border-radius: .5rem; background: var(--panel); color: var(--text); }
+  .pill { border: 1px solid var(--line); border-radius: 999px; padding: .15rem .6rem;
+    font-size: .75rem; color: var(--muted); background: var(--panel); }
+  details { background: var(--panel); border: 1px solid var(--line); border-radius: .6rem;
+    margin: .4rem 0; overflow: hidden; }
+  summary { display: flex; gap: .6rem; align-items: baseline; padding: .55rem .75rem;
+    cursor: pointer; list-style: none; }
+  summary::-webkit-details-marker { display: none; }
+  summary:hover { background: color-mix(in srgb, var(--accent) 5%, transparent); }
+  .method { font-weight: 700; font-size: .7rem; text-transform: uppercase; min-width: 3.4rem;
+    letter-spacing: .04em; }
+  .get { color: var(--get); } .post { color: var(--post); } .put { color: var(--put); }
+  .patch { color: var(--patch); } .delete { color: var(--delete); }
+  .path { font-family: ui-monospace, monospace; font-size: .82rem; }
+  .summary-text { color: var(--muted); font-size: .8rem; margin-left: auto; text-align: right; }
+  .detail { border-top: 1px solid var(--line); padding: .75rem; display: grid; gap: .75rem; }
+  .detail h3 { margin: 0 0 .25rem; font-size: .72rem; text-transform: uppercase;
+    letter-spacing: .08em; color: var(--muted); }
+  table { border-collapse: collapse; width: 100%; font-size: .8rem; }
+  th, td { text-align: left; padding: .3rem .5rem; border-bottom: 1px solid var(--line); vertical-align: top; }
+  th { color: var(--muted); font-weight: 600; }
+  pre { margin: 0; padding: .6rem; border-radius: .4rem; overflow: auto; max-height: 18rem;
+    background: color-mix(in srgb, var(--line) 45%, transparent); }
+  .empty { color: var(--muted); font-style: italic; }
+</style>
+</head>
+<body>
+<header>
+  <h1>Aquifer API</h1>
+  <p class="muted" id="info">Loading the OpenAPI document…</p>
+  <div class="toolbar">
+    <input type="search" id="filter" placeholder="Filter by path, method, tag or summary" aria-label="Filter endpoints" />
+    <span class="pill">Authorization: Bearer aq_&lt;prefix&gt;_&lt;secret&gt;</span>
+    <span class="pill">Errors: RFC 9457 problem+json</span>
+  </div>
+</header>
+<main id="main" aria-live="polite"></main>
+<script>
+  const main = document.getElementById('main');
+  const info = document.getElementById('info');
+  const filter = document.getElementById('filter');
+  let documentData = null;
+
+  const esc = (value) => String(value).replace(/[&<>"']/g, (c) => ({
+    '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;'
+  })[c]);
+
+  function schema(refOrSchema) {
+    if (!refOrSchema) return '';
+    if (refOrSchema.$ref) {
+      const name = refOrSchema.$ref.split('/').pop();
+      const resolved = documentData.components?.schemas?.[name];
+      return `<div class="muted">${esc(name)}</div><pre>${esc(JSON.stringify(resolved ?? refOrSchema, null, 2))}</pre>`;
+    }
+    return `<pre>${esc(JSON.stringify(refOrSchema, null, 2))}</pre>`;
+  }
+
+  function detailsHtml(method, path, operation) {
+    const params = (operation.parameters ?? []).map((parameter) => `
+      <tr><td><code>${esc(parameter.name)}</code></td><td>${esc(parameter.in)}</td>
+      <td>${parameter.required ? 'yes' : 'no'}</td>
+      <td>${esc(JSON.stringify(parameter.schema ?? {}))}</td></tr>`).join('');
+    const request = operation.requestBody
+      ? `<section><h3>Request body</h3>${schema(operation.requestBody.content?.['application/json']?.schema)}</section>` : '';
+    const responses = Object.entries(operation.responses ?? {}).map(([status, response]) => `
+      <tr><td><code>${esc(status)}</code></td><td>${esc(response.description ?? '')}</td>
+      <td>${esc(response.content ? Object.keys(response.content).join(', ') : '')}</td></tr>`).join('');
+    return `<div class="detail">
+      ${operation.description ? `<p>${esc(operation.description)}</p>` : ''}
+      <section><h3>Parameters</h3>${params
+        ? `<table><thead><tr><th>Name</th><th>In</th><th>Required</th><th>Schema</th></tr></thead><tbody>${params}</tbody></table>`
+        : '<p class="empty">None</p>'}</section>
+      ${request}
+      <section><h3>Responses</h3><table><thead><tr><th>Status</th><th>Description</th><th>Content</th></tr></thead><tbody>${responses}</tbody></table></section>
+    </div>`;
+  }
+
+  function render() {
+    if (!documentData) return;
+    const needle = filter.value.trim().toLowerCase();
+    const groups = new Map();
+    for (const [path, item] of Object.entries(documentData.paths ?? {})) {
+      for (const [method, operation] of Object.entries(item)) {
+        const haystack = `${method} ${path} ${operation.summary ?? ''} ${(operation.tags ?? []).join(' ')}`.toLowerCase();
+        if (needle && !haystack.includes(needle)) continue;
+        for (const tag of operation.tags ?? ['other']) {
+          if (!groups.has(tag)) groups.set(tag, []);
+          groups.get(tag).push({ method, path, operation });
+        }
+      }
+    }
+    if (groups.size === 0) {
+      main.innerHTML = '<p class="empty">No endpoint matches that filter.</p>';
+      return;
+    }
+    const order = (documentData.tags ?? []).map((tag) => tag.name);
+    const sorted = [...groups.entries()].sort((a, b) => {
+      const ai = order.indexOf(a[0]); const bi = order.indexOf(b[0]);
+      return (ai === -1 ? 999 : ai) - (bi === -1 ? 999 : bi) || a[0].localeCompare(b[0]);
+    });
+    main.innerHTML = sorted.map(([tag, entries]) => `
+      <h2>${esc(tag)}</h2>
+      ${entries.map(({ method, path, operation }) => `
+        <details>
+          <summary>
+            <span class="method ${esc(method)}">${esc(method)}</span>
+            <span class="path">${esc(path)}</span>
+            <span class="summary-text">${esc(operation.summary ?? '')}</span>
+          </summary>
+          ${detailsHtml(method, path, operation)}
+        </details>`).join('')}`).join('');
+  }
+
+  filter.addEventListener('input', render);
+
+  fetch('/openapi.json')
+    .then((response) => {
+      if (!response.ok) throw new Error(`HTTP ${response.status}`);
+      return response.json();
+    })
+    .then((data) => {
+      documentData = data;
+      info.textContent = `${data.info?.title ?? 'API'} ${data.info?.version ?? ''} · ${Object.keys(data.paths ?? {}).length} paths · OpenAPI ${data.openapi}`;
+      render();
+    })
+    .catch((error) => {
+      info.textContent = 'Could not load /openapi.json';
+      main.innerHTML = `<p class="empty">${esc(error.message ?? error)}</p>`;
+    });
+</script>
+</body>
+</html>

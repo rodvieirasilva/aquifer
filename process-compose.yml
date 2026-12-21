@@ -1,0 +1,50 @@
+# Run the Aquifer stack as local processes (no Docker).
+#
+#   process-compose up
+#   process-compose up -t=false      # headless
+#   process-compose down
+#
+# Logs go to ./data/logs (never /tmp, which is RAM on many systems).
+
+version: "0.5"
+
+name: aquifer
+
+log_location: ./data/logs/process-compose.log
+log_level: info
+log_length: 3000
+log_configuration:
+  rotation:
+    max_size_mb: 10
+    max_backups: 3
+    max_age_days: 7
+    compress: true
+  disable_json: true
+  add_timestamp: true
+  timestamp_format: "2006-01-02 15:04:05.000"
+
+processes:
+  aquifer:
+    description: "Aquifer server (API + WebUI + SSE + MCP)"
+    command: "cargo run -- serve"
+    working_dir: .
+    log_location: ./data/logs/aquifer.log
+    readiness_probe:
+      http_get:
+        host: 127.0.0.1
+        port: 8766
+        path: /healthz
+      initial_delay_seconds: 2
+      period_seconds: 5
+      timeout_seconds: 3
+      failure_threshold: 10
+    availability:
+      restart: on_failure
+
+  web:
+    description: "Vite dev server for the WebUI (optional while developing)"
+    command: "npm --prefix web run dev"
+    working_dir: .
+    log_location: ./data/logs/web.log
+    availability:
+      restart: on_failure

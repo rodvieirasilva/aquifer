@@ -1,12 +1,15 @@
 import { Eye, EyeOff, KeyRound } from 'lucide-react';
 import { useState } from 'react';
 import { Badge, Card, EmptyState, PageHeader } from '../components/ui';
+import { ResourceListPage } from '../components/ResourceListPage';
 import { post } from '../lib/api';
 import { mask } from '../lib/format';
 import type { ReadEntry } from '../lib/types';
+import { useUrlState } from '../lib/url-state';
 
 export function ItemsPage() {
-  const [paths, setPaths] = useState('apps/');
+  const [search, setSearch] = useUrlState(['paths', 'prefix']);
+  const paths = search.paths ?? search.prefix ?? 'apps/';
   const [entries, setEntries] = useState<ReadEntry[]>([]);
   const [revealed, setRevealed] = useState<Set<string>>(new Set());
   const [error, setError] = useState<string | null>(null);
@@ -49,7 +52,7 @@ export function ItemsPage() {
             className="ui-input custom-scroll h-28 font-mono text-xs"
             spellCheck={false}
             value={paths}
-            onChange={(event) => setPaths(event.target.value)}
+            onChange={(event) => setSearch({ paths: event.target.value, prefix: undefined })}
             placeholder="apps/billing/db_password&#10;apps/billing/api_url"
           />
           <div className="flex items-center gap-3">
@@ -114,6 +117,13 @@ export function ItemsPage() {
           </div>
         )}
       </Card>
+
+      <ResourceListPage
+        kind="Item"
+        segment="items"
+        title="Item definitions"
+        subtitle="Named config/secret paths served by a source, with sensitivity, defaults and protocol limits."
+      />
     </div>
   );
 }

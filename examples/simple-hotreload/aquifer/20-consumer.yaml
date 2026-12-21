@@ -1,0 +1,7 @@
+apiVersion: rodvieirasilva.github.io/aquifer/v1
+kind: Consumer
+metadata:
+  name: demo-web
+  namespace: default
+spec:
+  kind: service

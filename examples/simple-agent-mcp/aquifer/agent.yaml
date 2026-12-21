@@ -1,0 +1,28 @@
+apiVersion: rodvieirasilva.github.io/aquifer/v1
+kind: Source
+metadata:
+  name: demo-env
+  namespace: default
+spec:
+  type: env
+  files: [".env"]
+  prefix: apps/demo
+---
+apiVersion: rodvieirasilva.github.io/aquifer/v1
+kind: Consumer
+metadata:
+  name: agent
+  namespace: default
+spec:
+  kind: agent
+  protocols: [mcp-stdio]
+---
+apiVersion: rodvieirasilva.github.io/aquifer/v1
+kind: Grant
+metadata:
+  name: agent-read
+  namespace: default
+spec:
+  consumer: agent
+  resource: apps/demo
+  actions: [read]

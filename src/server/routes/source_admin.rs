@@ -48,7 +48,8 @@ async fn probe(
         .store
         .resource_get("Source", namespace, name)?
         .ok_or_else(|| AppError::NotFound(format!("source {namespace}/{name}")))?;
-    let adapter = build(&source).map_err(|err| AppError::BadRequest(err.to_string()))?;
+    let adapter =
+        build(&source, &state.config.tls).map_err(|err| AppError::BadRequest(err.to_string()))?;
     let health = adapter.probe().await;
     let keys = if list_keys {
         adapter.list("").await.map(|keys| keys.len()).ok()

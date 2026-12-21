@@ -22,15 +22,19 @@ pub struct VaultwardenSource {
     credential_ref: Option<String>,
     mode: String,
     command: Vec<String>,
+    tls: crate::config::TlsConfig,
+    tls_spec: Option<crate::domain::manifest::TlsSpec>,
 }
 
 impl VaultwardenSource {
-    pub fn new(spec: &SourceSpec) -> Self {
+    pub fn new(spec: &SourceSpec, tls: &crate::config::TlsConfig) -> Self {
         Self {
             endpoint: spec.endpoint.clone(),
             credential_ref: spec.credential_ref.clone(),
             mode: spec.mode.clone().unwrap_or_else(|| "http".into()),
             command: spec.command.clone(),
+            tls: tls.clone(),
+            tls_spec: spec.tls.clone(),
         }
     }
 
@@ -54,8 +58,13 @@ impl VaultwardenSource {
             .as_deref()
             .ok_or_else(|| SourceError::Config("vaultwarden source requires endpoint".into()))?;
         let url = format!("{}/items", endpoint.trim_end_matches('/'));
-        let client = reqwest::Client::new();
-        let mut request = client.get(&url).timeout(std::time::Duration::from_secs(15));
+        let client =
+            crate::tls::client_builder(&crate::tls::effective(&self.tls, self.tls_spec.as_ref()))
+                .map_err(|err| SourceError::Config(err.to_string()))?
+                .timeout(std::time::Duration::from_secs(15))
+                .build()
+                .map_err(|err| SourceError::Io(err.to_string()))?;
+        let mut request = client.get(&url);
         if let Some(credential) = self.credential()? {
             request = request.bearer_auth(credential);
         }
@@ -241,6 +250,7 @@ pub fn flatten_bitwarden_items(value: &Value) -> BTreeMap<String, String> {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::config::TlsConfig;
     use serde_json::json;
 
     #[test]
@@ -292,7 +302,7 @@ mod tests {
             command: vec![script.to_string_lossy().to_string()],
             ..Default::default()
         };
-        let source = VaultwardenSource::new(&spec);
+        let source = VaultwardenSource::new(&spec, &TlsConfig::default());
         assert_eq!(source.read("thing/password").await.unwrap().expose(), "p");
     }
 
@@ -310,7 +320,7 @@ mod tests {
             endpoint: Some(format!("http://{addr}")),
             ..Default::default()
         };
-        let source = VaultwardenSource::new(&spec);
+        let source = VaultwardenSource::new(&spec, &TlsConfig::default());
         assert_eq!(source.read("apps/x/y").await.unwrap().expose(), "z");
         assert_eq!(source.list("").await.unwrap(), vec!["apps/x/y"]);
         assert_eq!(source.probe().await.status, "healthy");
@@ -329,11 +339,14 @@ mod tests {
             let addr = listener.local_addr().unwrap();
             tokio::spawn(async move { axum::serve(listener, app).await.unwrap() });
 
-            let source = VaultwardenSource::new(&SourceSpec {
-                kind: "vaultwarden".into(),
-                endpoint: Some(format!("http://{addr}")),
-                ..Default::default()
-            });
+            let source = VaultwardenSource::new(
+                &SourceSpec {
+                    kind: "vaultwarden".into(),
+                    endpoint: Some(format!("http://{addr}")),
+                    ..Default::default()
+                },
+                &TlsConfig::default(),
+            );
             let error = source.read("x").await.unwrap_err();
             if unauthorized {
                 assert!(matches!(error, SourceError::Unauthorized(_)), "{error}");

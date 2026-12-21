@@ -30,11 +30,19 @@ Run agents with a dedicated, least-privilege consumer, not `admin`.
 | `update_resource` | management | Update with optional `expected_revision`. Admin only. |
 | `delete_resource` | management | Delete a resource. Admin only, audited. |
 | `apply_manifests` | management | Apply full manifests. Admin only. |
+| `list_tokens` | management | List credential metadata for a consumer. Admin only; never returns a token. |
+| `create_token` | management | Issue a scoped token; the plaintext is returned once. Admin only, audited. |
+| `revoke_token` | management | Revoke a credential by prefix. Admin only, audited. |
 
 Management tools mirror the HTTP API: same manifest validation, same audit
 trail, same admin gate. Every write also lands in `resource_events`; a running
 server tails that table and pushes an SSE invalidation, so changes made from the
 CLI or a stdio MCP session take effect without a restart.
+
+`list_tokens`, `create_token` and `revoke_token` reuse the `/v1/auth/tokens`
+store logic and the same `token.create`/`token.revoke` audit actions. A token is
+returned in plaintext exactly once, by `create_token`; listing only ever shows
+prefix, last4, scopes and dates.
 
 Tool annotations include `readOnlyHint`, `destructiveHint` and
 `idempotentHint`, so hosts can present them correctly.
@@ -49,6 +57,45 @@ Tool annotations include `readOnlyHint`, `destructiveHint` and
 
 A tool error is returned as a normal result with `isError: true` and a text
 content item, not a JSON-RPC protocol error.
+
+## Proxy mode
+
+Aquifer can sit in front of another MCP server as a policy-enforcing gateway.
+Declare the upstream as an `McpUpstream` resource:
+
+```yaml
+apiVersion: rodvieirasilva.github.io/aquifer/v1
+kind: McpUpstream
+metadata:
+  name: echo
+  namespace: default
+spec:
+  url: http://127.0.0.1:9000/mcp   # http:// and https:// are both supported
+  credential_ref: env:ECHO_TOKEN # optional bearer token for the upstream
+  tools: ["initialize", "tools/list", "search"]  # empty = every operation
+  enabled: true
+```
+
+Callers send JSON-RPC to `POST /v1/mcp/proxy/{name}` with the normal bearer
+token. The handler:
+
+1. loads the `McpUpstream` from the caller's namespace (404 when missing or
+   disabled) and derives the operation: `params.name` for `tools/call`,
+   otherwise the JSON-RPC `method`;
+2. rejects operations outside `spec.tools` when that list is non-empty;
+3. asks the policy engine about resource `mcp/<name>/<operation>` with action
+   `mcp.call` (the usual path-prefix matching applies, so a grant on
+   `mcp/<name>` covers its operations, and admins are always allowed);
+4. audits the decision as action `mcp.proxy`, resource
+   `mcp/<name>/<operation>`, source `<name>`, with a `trace_id` (the
+   `x-request-id` header or a generated UUID) and no secret values;
+5. only when allowed, forwards the JSON-RPC body to `spec.url` with an optional
+   bearer token resolved from `credential_ref`, a 15 second timeout, and
+   returns the upstream JSON response.
+
+A denied call is `403`, a missing/disabled upstream `404`, and an upstream
+failure or non-2xx response `502`. Plain HTTP is supported for local or
+sidecar upstreams; use HTTPS across untrusted networks.
 
 ## Safety
 

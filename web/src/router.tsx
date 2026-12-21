@@ -8,9 +8,13 @@ import { DashboardPage } from './routes/DashboardPage';
 import { FederationPage } from './routes/FederationPage';
 import { FlagsPage } from './routes/FlagsPage';
 import { ItemsPage } from './routes/ItemsPage';
+import { McpUpstreamsPage } from './routes/McpUpstreamsPage';
 import { PoliciesPage } from './routes/PoliciesPage';
+import { RetentionPage } from './routes/RetentionPage';
+import { SchemasPage } from './routes/SchemasPage';
 import { SettingsPage } from './routes/SettingsPage';
 import { SourcesPage } from './routes/SourcesPage';
+import { WebhooksPage } from './routes/WebhooksPage';
 
 export const queryClient = new QueryClient({
   defaultOptions: {
@@ -32,6 +36,10 @@ const routes = [
   createRoute({ getParentRoute: () => rootRoute, path: '/policies', component: PoliciesPage }),
   createRoute({ getParentRoute: () => rootRoute, path: '/flags', component: FlagsPage }),
   createRoute({ getParentRoute: () => rootRoute, path: '/federation', component: FederationPage }),
+  createRoute({ getParentRoute: () => rootRoute, path: '/webhooks', component: WebhooksPage }),
+  createRoute({ getParentRoute: () => rootRoute, path: '/retention', component: RetentionPage }),
+  createRoute({ getParentRoute: () => rootRoute, path: '/schemas', component: SchemasPage }),
+  createRoute({ getParentRoute: () => rootRoute, path: '/mcp-upstreams', component: McpUpstreamsPage }),
   createRoute({ getParentRoute: () => rootRoute, path: '/audit', component: AuditPage }),
   createRoute({ getParentRoute: () => rootRoute, path: '/settings', component: SettingsPage }),
 ];

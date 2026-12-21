@@ -11,7 +11,7 @@ use rusqlite::Connection;
 use crate::error::AppResult;
 
 pub use resources::{Resource, ResourceEvent};
-pub use security::{AuditEntry, AuditRecord, Credential, NewCredential};
+pub use security::{AuditEntry, AuditRecord, AuditRow, Credential, NewCredential};
 
 pub struct Store {
     conn: Mutex<Connection>,
@@ -146,6 +146,12 @@ CREATE TABLE resource_events (
   action TEXT NOT NULL,
   at TEXT NOT NULL
 );
+"#,
+    ),
+    (
+        3,
+        r#"
+ALTER TABLE resources ADD COLUMN metadata TEXT NOT NULL DEFAULT '{}';
 "#,
     ),
 ];

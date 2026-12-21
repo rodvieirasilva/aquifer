@@ -1,0 +1,89 @@
+# Manual demo stack: Aquifer + two HTML services that hot-reload the greeting.
+#
+#   cd examples/simple-hotreload && docker compose up --build
+#   open http://localhost:8081 and http://localhost:8082
+#   edit examples/config/.env  ->  both pages change within a second
+#
+# The Aquifer image is built from the repository root. The data and run
+# directories are bind mounts, so the containers run as your user id.
+
+name: aquifer-demo
+
+x-aquifer-env: &aquifer-env
+  AQUIFER_DB: /data/aquifer.db
+  AQUIFER_MASTER_KEY_FILE: /data/aquifer.key
+  AQUIFER_LOG: info
+
+services:
+  aquifer:
+    build:
+      context: ../..
+      dockerfile: Dockerfile
+    image: aquifer:demo
+    working_dir: /srv
+    user: "${AQUIFER_UID:-1000}:${AQUIFER_GID:-1000}"
+    restart: unless-stopped
+    ports:
+      - "8766:8766"
+    volumes:
+      - ./data:/data
+      - ./config:/srv/config
+    environment:
+      <<: *aquifer-env
+      AQUIFER_BIND: 0.0.0.0:8766
+      AQUIFER_WEB_DIR: /opt/aquifer/web
+    healthcheck:
+      test: ["CMD", "aquifer", "healthcheck", "--url", "http://127.0.0.1:8766"]
+      interval: 5s
+      timeout: 3s
+      retries: 20
+
+  setup:
+    image: aquifer:demo
+    depends_on:
+      aquifer:
+        condition: service_healthy
+    working_dir: /srv
+    user: "${AQUIFER_UID:-1000}:${AQUIFER_GID:-1000}"
+    volumes:
+      - ./data:/data
+      - ./config:/srv/config
+      - ./aquifer:/manifests
+      - ./run:/run/aquifer
+    environment:
+      <<: *aquifer-env
+    command: >
+      sh -c "mkdir -p /run/aquifer &&
+             aquifer apply -f /manifests &&
+             aquifer token create --consumer demo-web --scopes read > /run/aquifer/token &&
+             aquifer token create --consumer admin --scopes admin,read,write > /run/aquifer/admin_token"
+
+  demo-a:
+    build: ./demo
+    depends_on:
+      setup:
+        condition: service_completed_successfully
+    ports:
+      - "8081:8080"
+    volumes:
+      - ./run:/run/aquifer
+    environment:
+      AQUIFER_URL: http://aquifer:8766
+      SERVICE_NAME: Demo A
+      PORT: "8080"
+    command: ["sh", "-c", "AQUIFER_TOKEN=$(cat /run/aquifer/token) exec node server.mjs"]
+
+  demo-b:
+    build: ./demo
+    depends_on:
+      setup:
+        condition: service_completed_successfully
+    ports:
+      - "8082:8080"
+    volumes:
+      - ./run:/run/aquifer
+    environment:
+      AQUIFER_URL: http://aquifer:8766
+      SERVICE_NAME: Demo B
+      PORT: "8080"
+    command: ["sh", "-c", "AQUIFER_TOKEN=$(cat /run/aquifer/token) exec node server.mjs"]

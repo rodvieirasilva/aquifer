@@ -36,6 +36,8 @@ pub struct Context {
     pub time: Option<DateTime<Utc>>,
     pub mfa: bool,
     pub via: Option<String>,
+    /// Delivery protocol (`http`, `sse`, `websocket`, `mcp-http`, ...).
+    pub protocol: Option<String>,
 }
 
 #[derive(Debug, Clone)]
@@ -229,6 +231,15 @@ fn condition_matches(condition: &Condition, req: &AccessRequest) -> bool {
             .as_ref()
             .map(|s| sources.contains(s))
             .unwrap_or(false),
+        Condition::Protocol { protocols } => {
+            protocols.is_empty()
+                || req
+                    .context
+                    .protocol
+                    .as_ref()
+                    .map(|p| protocols.contains(p))
+                    .unwrap_or(false)
+        }
         Condition::Sensitive { value } => req.resource.sensitive == *value,
     }
 }
@@ -373,6 +384,34 @@ mod tests {
             )],
         );
         assert!(!wrong_ip.allowed);
+    }
+
+    #[test]
+    fn protocol_condition_is_typed_and_fails_closed() {
+        let condition: Condition =
+            serde_json::from_value(serde_json::json!({"type": "protocol", "protocols": ["sse"]}))
+                .unwrap();
+        assert!(matches!(condition, Condition::Protocol { .. }));
+
+        let mut req = request();
+        req.context.protocol = Some("websocket".into());
+        let permit = |protocols: &[&str]| PolicySpec {
+            effect: "permit".into(),
+            action: vec!["read".into()],
+            conditions: vec![Condition::Protocol {
+                protocols: protocols.iter().map(|p| p.to_string()).collect(),
+            }],
+            enabled: true,
+            ..Default::default()
+        };
+        assert!(evaluate(&req, &[], &[("p".into(), permit(&["websocket"]))]).allowed);
+        assert!(!evaluate(&req, &[], &[("p".into(), permit(&["sse"]))]).allowed);
+        // An empty list places no restriction.
+        assert!(evaluate(&req, &[], &[("p".into(), permit(&[]))]).allowed);
+
+        req.context.protocol = None;
+        assert!(!evaluate(&req, &[], &[("p".into(), permit(&["websocket"]))]).allowed);
+        assert!(evaluate(&req, &[], &[("p".into(), permit(&[]))]).allowed);
     }
 
     #[test]

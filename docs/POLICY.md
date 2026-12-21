@@ -16,7 +16,7 @@ ones where each is strongest, and exposes one decision point.
 principal: { id, name, kind, namespace, roles[], attributes{} }
 action:    read | write | watch | admin ...
 resource:  { path, namespace, source, sensitive }
-context:   { source_ip, time, mfa, via }
+context:   { source_ip, time, mfa, via, protocol }
 ```
 
 The input shape is a stable contract: a future Cedar backend must produce the
@@ -64,7 +64,21 @@ Empty selector lists mean "any". A policy matches when every condition passes.
 | `consumer_kind` | `kinds: [..]` | The principal kind matches. |
 | `attribute_equals` | `key`, `value` | The principal attribute equals the JSON value. |
 | `source` | `sources: [..]` | The resolved source name matches. |
+| `protocol` | `protocols: [..]` | The delivery protocol matches. A missing protocol fails closed unless the list is empty. |
 | `sensitive` | `value: bool` | The resolved item sensitivity matches. |
+
+`/v1/policy/check` accepts an optional `protocol` in the request body
+(default `http`), so a policy can be tested for a specific transport.
+
+## Per-resource protocol lists
+
+Independent of policy conditions, three resources can narrow which transport is
+usable at all: `Consumer.spec.protocols`, `Source.spec.protocols` and
+`Item.spec.protocols`. Empty inherits `[protocols] enabled`; a non-empty list
+must contain the protocol. The consumer check happens after authentication at
+the entry point, and source/item checks happen after a read resolves its target
+(the entry comes back `allowed: false` with a reason). Both layers must allow a
+delivery. See [PROTOCOL.md](PROTOCOL.md).
 
 ### Evaluation order
 

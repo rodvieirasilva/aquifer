@@ -10,6 +10,8 @@ pub struct FederationSource {
     endpoint: String,
     credential_ref: Option<String>,
     paths: Vec<String>,
+    tls: crate::config::TlsConfig,
+    tls_spec: Option<crate::domain::manifest::TlsSpec>,
 }
 
 #[derive(Debug, Serialize)]
@@ -34,16 +36,19 @@ pub struct Entry {
 }
 
 impl FederationSource {
-    pub fn new(spec: &SourceSpec) -> Self {
+    pub fn new(spec: &SourceSpec, tls: &crate::config::TlsConfig) -> Self {
         Self {
             endpoint: spec.endpoint.clone().unwrap_or_default(),
             credential_ref: spec.credential_ref.clone(),
             paths: spec.paths.clone(),
+            tls: tls.clone(),
+            tls_spec: spec.tls.clone(),
         }
     }
 
     fn client(&self) -> Result<reqwest::Client, SourceError> {
-        reqwest::Client::builder()
+        crate::tls::client_builder(&crate::tls::effective(&self.tls, self.tls_spec.as_ref()))
+            .map_err(|err| SourceError::Config(err.to_string()))?
             .timeout(std::time::Duration::from_secs(15))
             .build()
             .map_err(|err| SourceError::Io(err.to_string()))
@@ -154,15 +159,19 @@ impl SourceAdapter for FederationSource {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::config::TlsConfig;
     use crate::domain::manifest::SourceSpec;
 
     #[test]
     fn list_returns_configured_prefixes() {
-        let source = FederationSource::new(&SourceSpec {
-            endpoint: Some("http://example.invalid".into()),
-            paths: vec!["edge/apps".into(), "edge/other".into()],
-            ..Default::default()
-        });
+        let source = FederationSource::new(
+            &SourceSpec {
+                endpoint: Some("http://example.invalid".into()),
+                paths: vec!["edge/apps".into(), "edge/other".into()],
+                ..Default::default()
+            },
+            &TlsConfig::default(),
+        );
         let listed = tokio::runtime::Runtime::new()
             .unwrap()
             .block_on(source.list("edge/apps"));
@@ -195,11 +204,14 @@ mod tests {
         let addr = listener.local_addr().unwrap();
         tokio::spawn(async move { axum::serve(listener, app).await.unwrap() });
 
-        let source = FederationSource::new(&SourceSpec {
-            endpoint: Some(format!("http://{addr}")),
-            paths: vec!["edge/*".into()],
-            ..Default::default()
-        });
+        let source = FederationSource::new(
+            &SourceSpec {
+                endpoint: Some(format!("http://{addr}")),
+                paths: vec!["edge/*".into()],
+                ..Default::default()
+            },
+            &TlsConfig::default(),
+        );
         let value = source.read("edge/app/token").await.unwrap();
         assert_eq!(value.expose(), "v");
         assert_eq!(value.version.as_deref(), Some("3"));

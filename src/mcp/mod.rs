@@ -1,6 +1,7 @@
 //! MCP server: stdio for local agents, Streamable HTTP at `/v1/mcp`.
 
 pub mod resources;
+pub mod tokens;
 pub mod tools;
 
 use serde_json::{Value, json};
@@ -17,6 +18,19 @@ pub async fn run_stdio(config: Config) -> anyhow::Result<()> {
     let consumer = std::env::var("AQUIFER_MCP_CONSUMER").unwrap_or_else(|_| "admin".into());
     let namespace = std::env::var("AQUIFER_MCP_NAMESPACE").unwrap_or_else(|_| "default".into());
     let principal = principal_for_consumer(&state.store, &namespace, &consumer)?;
+    let consumer_resource = state
+        .store
+        .resource_get("Consumer", &namespace, &consumer)?
+        .ok_or_else(|| anyhow::anyhow!("consumer {namespace}/{consumer} not found"))?;
+    let consumer_spec: crate::domain::manifest::ConsumerSpec =
+        serde_json::from_value(consumer_resource.spec).unwrap_or_default();
+    if !crate::protocols::allowed(
+        &state.config.protocols.enabled,
+        &consumer_spec.protocols,
+        "mcp-stdio",
+    ) {
+        anyhow::bail!("consumer '{consumer}' is not allowed to use protocol 'mcp-stdio'");
+    }
 
     let mut reader = tokio::io::BufReader::new(tokio::io::stdin());
     let mut stdout = tokio::io::stdout();
@@ -38,7 +52,7 @@ pub async fn run_stdio(config: Config) -> anyhow::Result<()> {
                 continue;
             }
         };
-        if let Some(response) = handle(&state, &principal, request).await {
+        if let Some(response) = handle(&state, &principal, "mcp-stdio", request).await {
             write_response(&mut stdout, response).await?;
         }
     }
@@ -46,7 +60,7 @@ pub async fn run_stdio(config: Config) -> anyhow::Result<()> {
 }
 
 pub async fn handle_http(state: &AppState, auth: &AuthContext, request: Value) -> Option<Value> {
-    handle(state, &principal_from_auth(auth), request).await
+    handle(state, &principal_from_auth(auth), "mcp-http", request).await
 }
 
 async fn write_response(stdout: &mut tokio::io::Stdout, value: Value) -> anyhow::Result<()> {
@@ -58,7 +72,12 @@ async fn write_response(stdout: &mut tokio::io::Stdout, value: Value) -> anyhow:
     Ok(())
 }
 
-pub async fn handle(state: &AppState, principal: &Principal, request: Value) -> Option<Value> {
+pub async fn handle(
+    state: &AppState,
+    principal: &Principal,
+    protocol: &str,
+    request: Value,
+) -> Option<Value> {
     let id = request.get("id").cloned().unwrap_or(Value::Null);
     let method = request.get("method").and_then(Value::as_str).unwrap_or("");
     match method {
@@ -82,7 +101,7 @@ pub async fn handle(state: &AppState, principal: &Principal, request: Value) -> 
                 .pointer("/params/arguments")
                 .cloned()
                 .unwrap_or(json!({}));
-            match tools::call(state, principal, name, arguments).await {
+            match tools::call(state, principal, protocol, name, arguments).await {
                 Ok(value) => Some(ok(
                     id,
                     json!({

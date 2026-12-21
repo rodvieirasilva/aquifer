@@ -5,16 +5,17 @@ use super::SourceError;
 use super::env::EnvSource;
 use super::federation::FederationSource;
 use super::vaultwarden::VaultwardenSource;
+use crate::config::TlsConfig;
 use crate::domain::manifest::SourceSpec;
 use crate::store::Resource;
 
-pub fn build(resource: &Resource) -> Result<Box<dyn SourceAdapter>, SourceError> {
+pub fn build(resource: &Resource, tls: &TlsConfig) -> Result<Box<dyn SourceAdapter>, SourceError> {
     let spec: SourceSpec = serde_json::from_value(resource.spec.clone())
         .map_err(|err| SourceError::Config(format!("{}: {err}", resource.name)))?;
     match spec.kind.as_str() {
         "env" => Ok(Box::new(EnvSource::new(&spec))),
-        "vaultwarden" => Ok(Box::new(VaultwardenSource::new(&spec))),
-        "aquifer" | "federation" => Ok(Box::new(FederationSource::new(&spec))),
+        "vaultwarden" => Ok(Box::new(VaultwardenSource::new(&spec, tls))),
+        "aquifer" | "federation" => Ok(Box::new(FederationSource::new(&spec, tls))),
         other => Err(SourceError::Config(format!(
             "unknown source type '{other}'"
         ))),
@@ -31,6 +32,7 @@ mod tests {
             namespace: "default".into(),
             name: "test".into(),
             spec,
+            metadata: serde_json::Value::Null,
             revision: 1,
             created_at: String::new(),
             updated_at: String::new(),
@@ -39,10 +41,11 @@ mod tests {
 
     #[test]
     fn builds_known_adapters_and_rejects_unknown() {
-        assert!(build(&resource(serde_json::json!({"type": "env"}))).is_ok());
-        assert!(build(&resource(serde_json::json!({"type": "vaultwarden"}))).is_ok());
-        assert!(build(&resource(serde_json::json!({"type": "aquifer"}))).is_ok());
-        assert!(build(&resource(serde_json::json!({"type": "nope"}))).is_err());
-        assert!(build(&resource(serde_json::json!(null))).is_err());
+        let tls = TlsConfig::default();
+        assert!(build(&resource(serde_json::json!({"type": "env"})), &tls).is_ok());
+        assert!(build(&resource(serde_json::json!({"type": "vaultwarden"})), &tls).is_ok());
+        assert!(build(&resource(serde_json::json!({"type": "aquifer"})), &tls).is_ok());
+        assert!(build(&resource(serde_json::json!({"type": "nope"})), &tls).is_err());
+        assert!(build(&resource(serde_json::json!(null)), &tls).is_err());
     }
 }

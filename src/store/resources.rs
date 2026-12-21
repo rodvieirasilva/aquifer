@@ -14,6 +14,8 @@ pub struct Resource {
     pub namespace: String,
     pub name: String,
     pub spec: Value,
+    /// Stored manifest metadata (name/namespace/labels/`x-` extensions).
+    pub metadata: Value,
     pub revision: i64,
     pub created_at: String,
     pub updated_at: String,
@@ -33,18 +35,54 @@ impl Store {
         name: &str,
         spec: &Value,
     ) -> AppResult<Resource> {
+        self.resource_upsert_full(kind, namespace, name, spec, &Value::Null)
+    }
+
+    pub fn resource_upsert_full(
+        &self,
+        kind: &str,
+        namespace: &str,
+        name: &str,
+        spec: &Value,
+        metadata: &Value,
+    ) -> AppResult<Resource> {
         self.with_conn(|conn| {
             let now = Utc::now().to_rfc3339();
             let spec = serde_json::to_string(spec)
                 .map_err(|err| AppError::BadRequest(format!("invalid spec: {err}")))?;
+            let metadata = if metadata.is_null() {
+                "{}".to_string()
+            } else {
+                serde_json::to_string(metadata)
+                    .map_err(|err| AppError::BadRequest(format!("invalid metadata: {err}")))?
+            };
+
+            // Idempotent registration: an identical re-apply is a no-op.
+            // Without this, retries bump revisions and emit duplicate events.
+            let existing = conn
+                .query_row(
+                    "SELECT spec, metadata FROM resources
+                     WHERE kind = ?1 AND namespace = ?2 AND name = ?3",
+                    params![kind, namespace, name],
+                    |row| Ok((row.get::<_, String>(0)?, row.get::<_, String>(1)?)),
+                )
+                .optional()?;
+            if let Some((current_spec, current_metadata)) = existing
+                && current_spec == spec
+                && current_metadata == metadata
+            {
+                return Ok(());
+            }
+
             conn.execute(
-                "INSERT INTO resources (kind, namespace, name, spec, revision, created_at, updated_at)
-                 VALUES (?1, ?2, ?3, ?4, 1, ?5, ?5)
+                "INSERT INTO resources (kind, namespace, name, spec, metadata, revision, created_at, updated_at)
+                 VALUES (?1, ?2, ?3, ?4, ?5, 1, ?6, ?6)
                  ON CONFLICT(kind, namespace, name) DO UPDATE SET
                    spec = excluded.spec,
+                   metadata = excluded.metadata,
                    revision = resources.revision + 1,
                    updated_at = excluded.updated_at",
-                params![kind, namespace, name, spec, &now],
+                params![kind, namespace, name, spec, metadata, &now],
             )?;
             conn.execute(
                 "INSERT INTO resource_events (kind, namespace, name, action, at)
@@ -66,7 +104,7 @@ impl Store {
         self.with_conn(|conn| {
             let row = conn
                 .query_row(
-                    "SELECT kind, namespace, name, spec, revision, created_at, updated_at
+                    "SELECT kind, namespace, name, spec, metadata, revision, created_at, updated_at
                      FROM resources WHERE kind = ?1 AND namespace = ?2 AND name = ?3",
                     params![kind, namespace, name],
                     map_resource,
@@ -82,7 +120,7 @@ impl Store {
             match namespace {
                 Some(ns) => {
                     let mut stmt = conn.prepare(
-                        "SELECT kind, namespace, name, spec, revision, created_at, updated_at
+                        "SELECT kind, namespace, name, spec, metadata, revision, created_at, updated_at
                          FROM resources WHERE kind = ?1 AND namespace = ?2 ORDER BY name",
                     )?;
                     let iter = stmt.query_map(params![kind, ns], map_resource)?;
@@ -92,7 +130,7 @@ impl Store {
                 }
                 None => {
                     let mut stmt = conn.prepare(
-                        "SELECT kind, namespace, name, spec, revision, created_at, updated_at
+                        "SELECT kind, namespace, name, spec, metadata, revision, created_at, updated_at
                          FROM resources WHERE kind = ?1 ORDER BY namespace, name",
                     )?;
                     let iter = stmt.query_map(params![kind], map_resource)?;
@@ -190,14 +228,16 @@ pub struct ResourceEvent {
 
 fn map_resource(row: &rusqlite::Row<'_>) -> rusqlite::Result<Resource> {
     let spec: String = row.get(3)?;
+    let metadata: String = row.get(4)?;
     Ok(Resource {
         kind: row.get(0)?,
         namespace: row.get(1)?,
         name: row.get(2)?,
         spec: serde_json::from_str(&spec).unwrap_or(Value::Null),
-        revision: row.get(4)?,
-        created_at: row.get(5)?,
-        updated_at: row.get(6)?,
+        metadata: serde_json::from_str(&metadata).unwrap_or(Value::Null),
+        revision: row.get(5)?,
+        created_at: row.get(6)?,
+        updated_at: row.get(7)?,
     })
 }
 
@@ -206,17 +246,53 @@ mod tests {
     use super::*;
 
     #[test]
-    fn upsert_increments_revision_and_delete_works() {
+    fn metadata_round_trips_and_legacy_upserts_default_to_empty() {
+        let store = Store::open_in_memory().unwrap();
+        let metadata = serde_json::json!({"name": "alice", "x-owner": "platform"});
+        let stored = store
+            .resource_upsert_full(
+                "Consumer",
+                "default",
+                "alice",
+                &serde_json::json!({"kind": "human"}),
+                &metadata,
+            )
+            .unwrap();
+        assert_eq!(stored.metadata, metadata);
+        let fetched = store
+            .resource_get("Consumer", "default", "alice")
+            .unwrap()
+            .unwrap();
+        assert_eq!(fetched.metadata, metadata);
+
+        let legacy = store
+            .resource_upsert("Consumer", "default", "bob", &serde_json::json!({}))
+            .unwrap();
+        assert_eq!(legacy.metadata, serde_json::json!({}));
+    }
+
+    #[test]
+    fn upsert_is_idempotent_and_delete_works() {
         let store = Store::open_in_memory().unwrap();
         let spec = serde_json::json!({"kind": "service"});
         let first = store
             .resource_upsert("Consumer", "default", "alice", &spec)
             .unwrap();
         assert_eq!(first.revision, 1);
+        // Registering identical content again is a no-op: no revision bump,
+        // no duplicate event.
         let second = store
             .resource_upsert("Consumer", "default", "alice", &spec)
             .unwrap();
-        assert_eq!(second.revision, 2);
+        assert_eq!(second.revision, 1);
+        assert_eq!(store.resource_events_after(0, 10).unwrap().len(), 1);
+        // A real change bumps the revision and emits exactly one event.
+        let changed = serde_json::json!({"kind": "human"});
+        let third = store
+            .resource_upsert("Consumer", "default", "alice", &changed)
+            .unwrap();
+        assert_eq!(third.revision, 2);
+        assert_eq!(store.resource_events_after(0, 10).unwrap().len(), 2);
         assert_eq!(store.resource_list("Consumer", None).unwrap().len(), 1);
         assert_eq!(store.namespaces().unwrap(), vec!["default"]);
         assert!(

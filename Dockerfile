@@ -30,5 +30,5 @@ ENV AQUIFER_WEB_DIR=/opt/aquifer/web \
 USER appuser
 VOLUME ["/data"]
 EXPOSE 8766
-HEALTHCHECK --interval=30s --timeout=3s CMD ["/usr/local/bin/aquifer", "--help"]
+HEALTHCHECK --interval=30s --timeout=5s --retries=3 CMD ["aquifer", "healthcheck"]
 ENTRYPOINT ["aquifer", "serve"]

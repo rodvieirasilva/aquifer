@@ -1,0 +1,19 @@
+apiVersion: rodvieirasilva.github.io/aquifer/v1
+kind: Retention
+metadata:
+  name: access-defaults
+  namespace: default
+spec:
+  # Global-ish rule: shorten access logs, keep general audit rows longer.
+  access: "30d"
+  audit: "180d"
+---
+apiVersion: rodvieirasilva.github.io/aquifer/v1
+kind: Retention
+metadata:
+  name: env-reads-keep-longer
+  namespace: default
+spec:
+  source: homelab-env
+  event: read
+  access: "120d"

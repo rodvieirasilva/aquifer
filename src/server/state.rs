@@ -102,6 +102,6 @@ mod tests {
     fn test_state_uses_an_in_memory_store() {
         let state = AppState::for_tests();
         assert!(state.store.resource_counts().unwrap().is_empty());
-        assert_eq!(state.config.server.bind, "127.0.0.1:8766");
+        assert_eq!(state.config.server.bind, "0.0.0.0:8766");
     }
 }

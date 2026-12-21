@@ -45,6 +45,25 @@ pub struct Metadata {
     pub namespace: String,
     #[serde(default)]
     pub labels: BTreeMap<String, String>,
+    /// Free-form extensions; every key must start with `x-` (for example
+    /// `x-owner` or `x-cost-center`).
+    #[serde(flatten)]
+    pub extensions: BTreeMap<String, Value>,
+}
+
+impl Metadata {
+    /// Serialize for storage, keeping labels and `x-` extensions.
+    pub fn to_value(&self) -> Value {
+        serde_json::to_value(self).unwrap_or(Value::Null)
+    }
+}
+
+/// Rebuild manifest metadata from a stored resource row's metadata JSON.
+pub fn metadata_from_stored(name: &str, namespace: &str, stored: &Value) -> Metadata {
+    let mut metadata: Metadata = serde_json::from_value(stored.clone()).unwrap_or_default();
+    metadata.name = name.to_string();
+    metadata.namespace = namespace.to_string();
+    metadata
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -58,9 +77,30 @@ pub enum ResourceKind {
     Item,
     Flag,
     FederationPeer,
+    Webhook,
+    Retention,
+    McpUpstream,
+    Schema,
 }
 
 impl ResourceKind {
+    /// Every kind, in the order used by schemas, export and docs.
+    pub const ALL: [ResourceKind; 13] = [
+        Self::Namespace,
+        Self::Source,
+        Self::Consumer,
+        Self::Role,
+        Self::Grant,
+        Self::Policy,
+        Self::Item,
+        Self::Flag,
+        Self::FederationPeer,
+        Self::Webhook,
+        Self::Retention,
+        Self::Schema,
+        Self::McpUpstream,
+    ];
+
     pub fn parse(raw: &str) -> Option<Self> {
         match raw
             .to_ascii_lowercase()
@@ -76,6 +116,10 @@ impl ResourceKind {
             "item" | "items" => Some(Self::Item),
             "flag" | "flags" => Some(Self::Flag),
             "federationpeer" | "federationpeers" | "peer" | "peers" => Some(Self::FederationPeer),
+            "webhook" | "webhooks" => Some(Self::Webhook),
+            "retention" | "retentions" => Some(Self::Retention),
+            "schema" | "schemas" => Some(Self::Schema),
+            "mcpupstream" | "mcpupstreams" => Some(Self::McpUpstream),
             _ => None,
         }
     }
@@ -91,6 +135,10 @@ impl ResourceKind {
             Self::Item => "Item",
             Self::Flag => "Flag",
             Self::FederationPeer => "FederationPeer",
+            Self::Webhook => "Webhook",
+            Self::Retention => "Retention",
+            Self::Schema => "Schema",
+            Self::McpUpstream => "McpUpstream",
         }
     }
 }
@@ -110,6 +158,22 @@ pub struct SourceSpec {
     pub command: Vec<String>,
     pub include_process_env: bool,
     pub paths: Vec<String>,
+    /// Only emit these event kinds (`item.changed`, `item.*`; empty = all).
+    pub events: Vec<String>,
+    /// Protocols this source may be delivered over; empty inherits `[protocols]`.
+    pub protocols: Vec<String>,
+    /// Per-source TLS overrides for outbound connections.
+    pub tls: Option<TlsSpec>,
+}
+
+/// TLS knobs for one resource. Global defaults live in `[tls]`.
+#[derive(Debug, Clone, Serialize, Deserialize, JsonSchema, Default)]
+#[serde(default)]
+pub struct TlsSpec {
+    /// Verify the upstream certificate. `false` accepts self-signed certs.
+    pub verify: Option<bool>,
+    /// PEM CA bundle for private CAs (preferred over disabling verification).
+    pub ca_file: Option<String>,
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize, JsonSchema, Default)]
@@ -120,6 +184,8 @@ pub struct ConsumerSpec {
     pub roles: Vec<String>,
     pub attributes: BTreeMap<String, Value>,
     pub disabled: bool,
+    /// Protocols this identity may use; empty inherits `[protocols]`.
+    pub protocols: Vec<String>,
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize, JsonSchema, Default)]
@@ -179,6 +245,9 @@ pub enum Condition {
     Source {
         sources: Vec<String>,
     },
+    Protocol {
+        protocols: Vec<String>,
+    },
     Sensitive {
         value: bool,
     },
@@ -192,6 +261,8 @@ pub struct ItemSpec {
     pub sensitive: bool,
     pub default: Option<Value>,
     pub ttl: Option<String>,
+    /// Protocols this item may be delivered over; empty inherits its source.
+    pub protocols: Vec<String>,
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize, JsonSchema)]
@@ -251,6 +322,106 @@ pub struct FederationPeerSpec {
     pub paths: Vec<String>,
     pub direction: String,
     pub ttl: Option<String>,
+    /// Per-peer TLS overrides for outbound connections.
+    pub tls: Option<TlsSpec>,
+}
+
+/// Notify an external service when matching Aquifer events happen.
+#[derive(Debug, Clone, Serialize, Deserialize, JsonSchema)]
+#[serde(default)]
+pub struct WebhookSpec {
+    pub url: String,
+    /// Event kinds, exact or wildcard (`item.changed`, `item.*`, `*`).
+    pub events: Vec<String>,
+    /// Only notify for paths under this prefix.
+    pub prefix: Option<String>,
+    /// `env:NAME` or `file:PATH` holding the HMAC signing secret.
+    pub credential_ref: Option<String>,
+    pub enabled: bool,
+    /// Per-webhook override of `[webhooks] timeout`.
+    pub timeout: Option<String>,
+    /// Per-webhook override of `[webhooks] retries`.
+    pub retries: Option<u32>,
+    /// Extra request headers; values support `{{event.kind}}`-style placeholders.
+    pub headers: std::collections::BTreeMap<String, String>,
+    /// JSON payload template using the same placeholders. Empty keeps the
+    /// default envelope. The HMAC signature always covers the final body.
+    pub payload_template: Option<String>,
+    /// Destination CIDRs this webhook may reach; empty uses `[webhooks] allowed_cidrs`.
+    pub allowed_cidrs: Vec<String>,
+    /// Per-webhook TLS overrides.
+    pub tls: Option<TlsSpec>,
+}
+
+impl Default for WebhookSpec {
+    fn default() -> Self {
+        Self {
+            url: String::new(),
+            events: Vec::new(),
+            prefix: None,
+            credential_ref: None,
+            enabled: true,
+            timeout: None,
+            retries: None,
+            headers: Default::default(),
+            payload_template: None,
+            allowed_cidrs: Vec::new(),
+            tls: None,
+        }
+    }
+}
+
+/// A JSON Schema applied to another resource kind before it is stored.
+#[derive(Debug, Clone, Serialize, Deserialize, JsonSchema, Default)]
+#[serde(default)]
+pub struct SchemaSpec {
+    /// Target kind (`Flag`, `Source`, ...) or `*`.
+    pub target: String,
+    /// Optional name filter: exact, `prefix*` or `*suffix`.
+    pub name_pattern: Option<String>,
+    /// A JSON Schema (draft 2020-12) validated against the target's spec.
+    pub schema: Value,
+    #[serde(default = "default_true")]
+    pub enabled: bool,
+}
+
+/// Per-source/per-event audit retention, overriding `[audit]` defaults.
+#[derive(Debug, Clone, Serialize, Deserialize, JsonSchema, Default)]
+#[serde(default)]
+pub struct RetentionSpec {
+    /// Match audit rows by source name.
+    pub source: Option<String>,
+    /// Match audit rows by action/event (`read`, `policy.check`, `apply`, ...).
+    pub event: Option<String>,
+    /// Keep duration for general audit rows (`90d`, `12h`).
+    pub audit: Option<String>,
+    /// Keep duration for access rows (`read`, `bundle`, `policy.check`, `federation.read`).
+    pub access: Option<String>,
+}
+
+/// An upstream MCP server this instance proxies through policy.
+#[derive(Debug, Clone, Serialize, Deserialize, JsonSchema)]
+#[serde(default)]
+pub struct McpUpstreamSpec {
+    /// Upstream JSON-RPC endpoint (`http://` or `https://`).
+    pub url: String,
+    /// `env:NAME` or `file:PATH` holding a bearer token for the upstream.
+    pub credential_ref: Option<String>,
+    /// Allowed operations (tool names for `tools/call`, otherwise the
+    /// JSON-RPC method). Empty means every operation is allowed by policy.
+    pub tools: Vec<String>,
+    pub enabled: bool,
+}
+
+impl Default for McpUpstreamSpec {
+    fn default() -> Self {
+        Self {
+            url: String::new(),
+            credential_ref: None,
+            tools: Vec::new(),
+            enabled: true,
+        }
+    }
 }
 
 /// Validate a manifest's metadata and typed spec.
@@ -263,6 +434,13 @@ pub fn validate(manifest: &Manifest) -> AppResult<ResourceKind> {
     }
     if manifest.metadata.name.trim().is_empty() {
         return Err(AppError::BadRequest("metadata.name is required".into()));
+    }
+    for key in manifest.metadata.extensions.keys() {
+        if !key.starts_with("x-") {
+            return Err(AppError::BadRequest(format!(
+                "metadata extension '{key}' must start with 'x-'"
+            )));
+        }
     }
     let kind = ResourceKind::parse(&manifest.kind)
         .ok_or_else(|| AppError::BadRequest(format!("unknown kind '{}'", manifest.kind)))?;
@@ -288,6 +466,41 @@ pub fn validate(manifest: &Manifest) -> AppResult<ResourceKind> {
         ResourceKind::FederationPeer => {
             parse_spec::<FederationPeerSpec>(&manifest.spec)?;
         }
+        ResourceKind::Webhook => {
+            let spec = parse_spec::<WebhookSpec>(&manifest.spec)?;
+            if !(spec.url.starts_with("http://") || spec.url.starts_with("https://")) {
+                return Err(AppError::BadRequest(
+                    "Webhook spec.url must be an http(s) URL".into(),
+                ));
+            }
+            for header in spec.headers.keys() {
+                if reserved_header(header) {
+                    return Err(AppError::BadRequest(format!(
+                        "webhook header '{header}' is reserved"
+                    )));
+                }
+            }
+        }
+        ResourceKind::Retention => {
+            parse_spec::<RetentionSpec>(&manifest.spec)?;
+        }
+        ResourceKind::Schema => {
+            let spec = parse_spec::<SchemaSpec>(&manifest.spec)?;
+            if spec.target.is_empty() {
+                return Err(AppError::BadRequest(
+                    "Schema spec.target is required".into(),
+                ));
+            }
+            crate::schema::validate_jsonschema(&spec.schema)?;
+        }
+        ResourceKind::McpUpstream => {
+            let spec = parse_spec::<McpUpstreamSpec>(&manifest.spec)?;
+            if !(spec.url.starts_with("http://") || spec.url.starts_with("https://")) {
+                return Err(AppError::BadRequest(
+                    "McpUpstream spec.url must be an http(s) URL".into(),
+                ));
+            }
+        }
         ResourceKind::Namespace | ResourceKind::Role => {}
     }
     Ok(kind)
@@ -296,6 +509,19 @@ pub fn validate(manifest: &Manifest) -> AppResult<ResourceKind> {
 pub fn parse_spec<T: DeserializeOwned>(value: &Value) -> AppResult<T> {
     serde_json::from_value(value.clone())
         .map_err(|err| AppError::BadRequest(format!("invalid spec: {err}")))
+}
+
+/// Headers Aquifer owns; a webhook may not override them.
+pub fn reserved_header(name: &str) -> bool {
+    matches!(
+        name.to_ascii_lowercase().as_str(),
+        "content-type"
+            | "content-length"
+            | "host"
+            | "x-aquifer-event"
+            | "x-aquifer-delivery"
+            | "x-aquifer-signature"
+    )
 }
 
 #[cfg(test)]
@@ -310,6 +536,15 @@ mod tests {
             ResourceKind::parse("federation/peers"),
             Some(ResourceKind::FederationPeer)
         );
+        assert_eq!(
+            ResourceKind::parse("mcp-upstream"),
+            Some(ResourceKind::McpUpstream)
+        );
+        assert_eq!(
+            ResourceKind::parse("mcpupstreams"),
+            Some(ResourceKind::McpUpstream)
+        );
+        assert_eq!(ResourceKind::McpUpstream.as_str(), "McpUpstream");
         assert_eq!(ResourceKind::parse("nope"), None);
     }
 
@@ -321,7 +556,7 @@ mod tests {
             metadata: Metadata {
                 name: String::new(),
                 namespace: "default".into(),
-                labels: Default::default(),
+                ..Default::default()
             },
             spec: serde_json::json!({}),
         };
@@ -337,5 +572,49 @@ mod tests {
         let spec: FlagSpec = serde_json::from_value(serde_json::json!({})).unwrap();
         assert_eq!(spec.kind, "boolean");
         assert!(spec.enabled);
+    }
+
+    #[test]
+    fn metadata_extensions_must_be_x_prefixed() {
+        let mut manifest = Manifest {
+            api_version: API_VERSION.into(),
+            kind: "Consumer".into(),
+            metadata: Metadata {
+                name: "alice".into(),
+                ..Default::default()
+            },
+            spec: serde_json::json!({}),
+        };
+        manifest
+            .metadata
+            .extensions
+            .insert("x-owner".into(), serde_json::json!("platform"));
+        assert!(validate(&manifest).is_ok());
+        manifest
+            .metadata
+            .extensions
+            .insert("owner".into(), serde_json::json!("platform"));
+        assert!(validate(&manifest).is_err());
+    }
+
+    #[test]
+    fn mcp_upstream_requires_an_http_url_and_defaults_enabled() {
+        let spec: McpUpstreamSpec = serde_json::from_value(serde_json::json!({})).unwrap();
+        assert!(spec.enabled);
+        let manifest = |url: &str| Manifest {
+            api_version: API_VERSION.into(),
+            kind: "McpUpstream".into(),
+            metadata: Metadata {
+                name: "upstream".into(),
+                ..Default::default()
+            },
+            spec: serde_json::json!({"url": url}),
+        };
+        assert_eq!(
+            validate(&manifest("http://127.0.0.1:9000/mcp")).unwrap(),
+            ResourceKind::McpUpstream
+        );
+        assert!(validate(&manifest("https://mcp.example.com")).is_ok());
+        assert!(validate(&manifest("ftp://example.com")).is_err());
     }
 }

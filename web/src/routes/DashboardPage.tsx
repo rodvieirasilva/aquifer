@@ -1,15 +1,19 @@
 import { useQuery } from '@tanstack/react-query';
+import { useState } from 'react';
 import { Badge, Card, PageHeader } from '../components/ui';
 import { api } from '../lib/api';
 import { formatTimestamp } from '../lib/format';
 import { useResources } from '../lib/queries';
 import type { AuditRecord } from '../lib/types';
+import { useWebSocketStream } from '../lib/ws';
 
 export function DashboardPage() {
   const sources = useResources('Source');
   const consumers = useResources('Consumer');
   const policies = useResources('Policy');
   const flags = useResources('Flag');
+  const [live, setLive] = useState(false);
+  const stream = useWebSocketStream(live);
   const audit = useQuery({
     queryKey: ['audit', 'dashboard'],
     queryFn: () => api<{ records: AuditRecord[] }>('/audit?limit=8'),
@@ -36,6 +40,37 @@ export function DashboardPage() {
           </div>
         ))}
       </div>
+
+      <Card
+        title="Live stream"
+        actions={
+          <label className="flex items-center gap-2 text-xs">
+            <input
+              type="checkbox"
+              checked={live}
+              onChange={(event) => setLive(event.target.checked)}
+            />
+            WebSocket
+          </label>
+        }
+      >
+        <p className="ui-text-muted text-xs">
+          SSE is the default. Enable the WebSocket stream to preview `/v1/ws`; the
+          token is sent as the <code>bearer.&lt;token&gt;</code> subprotocol.
+        </p>
+        <div className="mt-3 flex items-center gap-2 text-xs">
+          <Badge tone={stream.status === 'live' ? 'green' : 'slate'}>{stream.status}</Badge>
+          {stream.events.length === 0 && <span className="ui-text-muted">No events yet.</span>}
+        </div>
+        <ul className="mt-2 space-y-1 font-mono text-xs">
+          {stream.events.map((event, index) => (
+            <li key={`${event.id ?? index}-${event.kind}`} className="truncate">
+              <span className="ui-text-muted">{event.at ?? ''}</span> {event.kind}{' '}
+              {event.path ?? ''}
+            </li>
+          ))}
+        </ul>
+      </Card>
 
       <Card title="Recent activity">
         {audit.isError && <p className="ui-danger text-sm">{String(audit.error)}</p>}

@@ -52,8 +52,17 @@ v0.1 is implemented and usable as a homelab/early product:
 - Hot reload everywhere: every write lands in `resource_events`; the server tails
   it and pushes SSE invalidations, so CLI, MCP and WebUI changes take effect while
   the server is running
+- Webhooks: matching events POST to configured endpoints with an HMAC signature,
+  so a service can be notified when its config changed
+- Per-resource overrides on top of `aquifer.toml`: source poll interval and event
+  filters, webhook timeout/retries, and audit retention by source/event
+  (`Retention` manifests)
+- `docker-compose.yml` and `process-compose.yml` for local stacks
 - Manifest JSON Schema: `aquifer schema show|export|validate`, also wired into
   `aquifer apply`/`validate`
+- Friendly REST CRUD for every kind (`/v1/sources`, `/v1/flags`, ...), per-kind
+  schemas at `/v1/schema/{kind}`, and OpenAPI 3.1 at `/openapi.json` with a
+  browsable reference at `/docs`
 - Audit log with a hash chain; tokens stored as hashes only
 
 See [docs/PLAN.md](docs/PLAN.md) for the full plan and status, and
@@ -86,7 +95,7 @@ mise run web:build
 mise run dev            # prints a bootstrap admin token once, serves :8766
 ```
 
-Open <http://127.0.0.1:8766>, paste the token, and apply the examples:
+Open <http://localhost:8766>, paste the token, and apply the examples:
 
 ```bash
 aquifer apply -f aquifer/

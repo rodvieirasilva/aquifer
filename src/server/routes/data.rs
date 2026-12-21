@@ -1,6 +1,6 @@
 //! Secret and configuration delivery: batch read and per-consumer bundle.
 
-use std::collections::BTreeSet;
+use std::collections::{BTreeMap, BTreeSet};
 use std::net::{IpAddr, SocketAddr};
 
 use axum::extract::{ConnectInfo, Query, State};
@@ -12,7 +12,9 @@ use crate::auth::AuthContext;
 use crate::domain::manifest::{ItemSpec, SourceSpec};
 use crate::error::{AppError, AppResult};
 use crate::policy::{AccessRequest, Context, Decision, Principal, ResourceRef, authorize};
-use crate::server::auth::{principal_for_consumer, principal_from_auth, require_admin};
+use crate::server::auth::{
+    principal_for_consumer, principal_from_auth, require_admin, require_protocol,
+};
 use crate::server::routes::audit;
 use crate::server::state::AppState;
 use crate::sources::{SourceAdapter, build as build_source};
@@ -22,6 +24,9 @@ use crate::store::Resource;
 pub struct ReadRequest {
     pub paths: Vec<String>,
     pub reason: Option<String>,
+    /// Caller-supplied audit tags (`team=platform`), never secret values.
+    #[serde(default)]
+    pub tags: BTreeMap<String, String>,
     /// Admin-only impersonation for tests and the WebUI preview.
     pub consumer: Option<String>,
     pub namespace: Option<String>,
@@ -45,6 +50,8 @@ pub struct Resolved {
     pub source: Resource,
     pub key: String,
     pub sensitive: bool,
+    /// Per-item protocol list; empty inherits the source and global matrix.
+    pub protocols: Vec<String>,
 }
 
 pub async fn read(
@@ -53,6 +60,7 @@ pub async fn read(
     ConnectInfo(addr): ConnectInfo<SocketAddr>,
     Json(body): Json<ReadRequest>,
 ) -> AppResult<Json<Value>> {
+    require_protocol(&state, &auth, "http")?;
     if body.paths.len() > 100 {
         return Err(AppError::BadRequest("at most 100 paths per request".into()));
     }
@@ -72,6 +80,8 @@ pub async fn read(
                 path,
                 addr.ip(),
                 body.reason.as_deref(),
+                &body.tags,
+                "http",
             )
             .await,
         );
@@ -93,6 +103,7 @@ pub async fn bundle(
     ConnectInfo(addr): ConnectInfo<SocketAddr>,
     Query(query): Query<BundleQuery>,
 ) -> AppResult<Json<Value>> {
+    require_protocol(&state, &auth, "http")?;
     let principal = principal_for_request(
         &state,
         &auth,
@@ -104,6 +115,7 @@ pub async fn bundle(
     let mut entries: Vec<ReadEntry> = Vec::new();
     let mut seen = BTreeSet::new();
     let mut truncated = false;
+    let no_tags = BTreeMap::new();
 
     'sources: for source in state
         .store
@@ -122,7 +134,7 @@ pub async fn bundle(
         {
             continue;
         }
-        let adapter = match build_source(&source) {
+        let adapter = match build_source(&source, &state.config.tls) {
             Ok(adapter) => adapter,
             Err(err) => {
                 tracing::warn!(source = %source.name, error = %err, "skipping source");
@@ -162,7 +174,17 @@ pub async fn bundle(
                 break 'sources;
             }
             entries.push(
-                read_entry(&state, &auth, &principal, &path, addr.ip(), Some("bundle")).await,
+                read_entry(
+                    &state,
+                    &auth,
+                    &principal,
+                    &path,
+                    addr.ip(),
+                    Some("bundle"),
+                    &no_tags,
+                    "http",
+                )
+                .await,
             );
         }
     }
@@ -225,6 +247,7 @@ pub fn resolve_target(state: &AppState, namespace: &str, path: &str) -> AppResul
             source,
             key: spec.key,
             sensitive: spec.sensitive,
+            protocols: spec.protocols,
         });
     }
 
@@ -260,10 +283,29 @@ pub fn resolve_target(state: &AppState, namespace: &str, path: &str) -> AppResul
         source,
         key,
         sensitive: true,
+        protocols: Vec::new(),
     })
     .ok_or_else(|| AppError::NotFound(format!("no source serves '{path}'")))
 }
 
+/// Why the resolved source/item cannot be delivered over `protocol`, if so.
+pub fn protocol_denial(state: &AppState, resolved: &Resolved, protocol: &str) -> Option<String> {
+    let global = &state.config.protocols.enabled;
+    let source_spec: SourceSpec =
+        serde_json::from_value(resolved.source.spec.clone()).unwrap_or_default();
+    if !crate::protocols::allowed(global, &source_spec.protocols, protocol) {
+        return Some(format!(
+            "source '{}' does not allow protocol '{protocol}'",
+            resolved.source.name
+        ));
+    }
+    if !crate::protocols::allowed(global, &resolved.protocols, protocol) {
+        return Some(format!("item does not allow protocol '{protocol}'"));
+    }
+    None
+}
+
+#[allow(clippy::too_many_arguments)]
 pub fn decide(
     state: &AppState,
     principal: &Principal,
@@ -272,6 +314,7 @@ pub fn decide(
     sensitive: bool,
     action: &str,
     ip: IpAddr,
+    protocol: &str,
 ) -> AppResult<Decision> {
     authorize(
         &state.store,
@@ -287,6 +330,7 @@ pub fn decide(
             context: Context {
                 source_ip: Some(ip),
                 time: Some(chrono::Utc::now()),
+                protocol: Some(protocol.to_string()),
                 ..Default::default()
             },
         },
@@ -294,12 +338,14 @@ pub fn decide(
 }
 
 pub async fn read_value(
+    state: &AppState,
     resolved: &Resolved,
 ) -> Result<crate::sources::SecretValue, crate::sources::SourceError> {
-    let adapter: Box<dyn SourceAdapter> = build_source(&resolved.source)?;
+    let adapter: Box<dyn SourceAdapter> = build_source(&resolved.source, &state.config.tls)?;
     adapter.read(&resolved.key).await
 }
 
+#[allow(clippy::too_many_arguments)]
 pub(crate) async fn read_entry(
     state: &AppState,
     auth: &AuthContext,
@@ -307,6 +353,8 @@ pub(crate) async fn read_entry(
     path: &str,
     ip: IpAddr,
     reason: Option<&str>,
+    tags: &BTreeMap<String, String>,
+    protocol: &str,
 ) -> ReadEntry {
     let mut entry = ReadEntry {
         path: path.to_string(),
@@ -326,6 +374,10 @@ pub(crate) async fn read_entry(
     };
     entry.source = Some(resolved.source.name.clone());
     entry.sensitive = resolved.sensitive;
+    if let Some(reason) = protocol_denial(state, &resolved, protocol) {
+        entry.reason = reason;
+        return entry;
+    }
 
     let decision = match decide(
         state,
@@ -335,6 +387,7 @@ pub(crate) async fn read_entry(
         resolved.sensitive,
         "read",
         ip,
+        protocol,
     ) {
         Ok(decision) => decision,
         Err(err) => {
@@ -350,14 +403,14 @@ pub(crate) async fn read_entry(
         if decision.allowed { "allow" } else { "deny" },
         Some(&decision.reason),
         Some(&resolved.source.name),
-        json!({"reason": reason, "matched": decision.matched}),
+        json!({"reason": reason, "matched": decision.matched, "tags": tags}),
     );
     if !decision.allowed {
         entry.reason = decision.reason;
         return entry;
     }
 
-    match read_value(&resolved).await {
+    match read_value(state, &resolved).await {
         Ok(secret) => {
             entry.allowed = true;
             entry.reason = "ok".into();

@@ -1,23 +1,7 @@
-import { Network } from 'lucide-react';
-import { Card, EmptyState, PageHeader } from '../components/ui';
-import { ManifestForm } from '../components/ManifestForm';
-import { useResources } from '../lib/queries';
-
-const template = `{
-  "apiVersion": "rodvieirasilva.github.io/aquifer/v1",
-  "kind": "FederationPeer",
-  "metadata": { "name": "edge", "namespace": "default" },
-  "spec": {
-    "endpoint": "https://edge.home.arpa:8766",
-    "credential_ref": "env:EDGE_TOKEN",
-    "paths": ["edge/*"],
-    "direction": "pull",
-    "ttl": "60s"
-  }
-}`;
+import { Card, PageHeader } from '../components/ui';
+import { ResourceListPage } from '../components/ResourceListPage';
 
 export function FederationPage() {
-  const peers = useResources('FederationPeer');
   const origin = typeof window === 'undefined' ? '' : window.location.origin;
 
   return (
@@ -26,7 +10,6 @@ export function FederationPage() {
         title="Federation"
         subtitle="An Aquifer can be a source for another Aquifer: delegated paths, attenuated identity, one trace across audits."
       />
-      <ManifestForm kind="FederationPeer" template={template} hint="pull or push" />
 
       <Card title="How a peer reads from this instance">
         <ol className="ui-text-muted list-decimal space-y-1 pl-5 text-sm">
@@ -40,24 +23,13 @@ export function FederationPage() {
         </p>
       </Card>
 
-      <Card title={`Peers (${peers.data?.items.length ?? 0})`}>
-        {(peers.data?.items.length ?? 0) === 0 ? (
-          <EmptyState title="No federation peers" hint="Apply a FederationPeer manifest above." />
-        ) : (
-          <ul className="space-y-2 text-sm">
-            {peers.data?.items.map((peer) => (
-              <li key={peer.name} className="flex flex-wrap items-center justify-between gap-2 border-b border-slate-100 py-2 last:border-0 dark:border-slate-800">
-                <span className="flex items-center gap-2 font-medium">
-                  <Network size={14} /> {peer.name}
-                </span>
-                <span className="ui-text-muted font-mono text-xs">
-                  {peer.spec?.endpoint} → {(peer.spec?.paths ?? []).join(', ')}
-                </span>
-              </li>
-            ))}
-          </ul>
-        )}
-      </Card>
+      <ResourceListPage
+        kind="FederationPeer"
+        segment="federation/peers"
+        title="Peers"
+        label="Federation peer"
+        subtitle="Outbound peers this Aquifer may read from."
+      />
     </div>
   );
 }

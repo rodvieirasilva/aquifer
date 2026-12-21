@@ -1,0 +1,13 @@
+apiVersion: rodvieirasilva.github.io/aquifer/v1
+kind: Consumer
+metadata:
+  name: platform-agent
+  namespace: default
+  labels:
+    team: platform
+  # Free-form `x-` extensions are kept on the resource and round-trip on export.
+  x-owner: platform
+  x-cost-center: "42"
+spec:
+  kind: agent
+  roles: [reader]

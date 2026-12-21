@@ -89,6 +89,8 @@ pub struct AuthContext {
     pub attributes: std::collections::BTreeMap<String, serde_json::Value>,
     pub scopes: Vec<String>,
     pub credential_id: String,
+    /// Protocols the consumer may use; empty inherits `[protocols]`.
+    pub protocols: Vec<String>,
 }
 
 impl AuthContext {
@@ -117,6 +119,7 @@ impl AuthContext {
             attributes: Default::default(),
             scopes: vec!["admin".into(), "read".into(), "write".into()],
             credential_id: "local".into(),
+            protocols: Vec::new(),
         }
     }
 }

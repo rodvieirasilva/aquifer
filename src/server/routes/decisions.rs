@@ -30,6 +30,14 @@ pub struct CheckRequest {
     pub ip: Option<String>,
     #[serde(default)]
     pub mfa: bool,
+    /// Delivery protocol for `protocol` policy conditions; defaults to `http`.
+    pub protocol: Option<String>,
+}
+
+impl CheckRequest {
+    fn protocol(&self) -> String {
+        self.protocol.clone().unwrap_or_else(|| "http".into())
+    }
 }
 
 pub async fn policy_check(
@@ -64,6 +72,7 @@ pub async fn policy_check(
                 source_ip: Some(ip),
                 time: Some(chrono::Utc::now()),
                 mfa: body.mfa,
+                protocol: Some(body.protocol()),
                 ..Default::default()
             },
         },
@@ -125,6 +134,7 @@ pub async fn policy_test(
                     source_ip: case.request.ip.as_deref().and_then(|ip| ip.parse().ok()),
                     time: Some(chrono::Utc::now()),
                     mfa: case.request.mfa,
+                    protocol: Some(case.request.protocol()),
                     ..Default::default()
                 },
             },

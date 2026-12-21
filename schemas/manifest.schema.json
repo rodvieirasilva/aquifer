@@ -104,6 +104,25 @@
         },
         {
           "properties": {
+            "protocols": {
+              "items": {
+                "type": "string"
+              },
+              "type": "array"
+            },
+            "type": {
+              "const": "protocol",
+              "type": "string"
+            }
+          },
+          "required": [
+            "type",
+            "protocols"
+          ],
+          "type": "object"
+        },
+        {
+          "properties": {
             "type": {
               "const": "sensitive",
               "type": "string"
@@ -221,6 +240,28 @@
         }
       },
       "type": "object"
+    },
+    "TlsSpec": {
+      "description": "TLS knobs for one resource. Global defaults live in `[tls]`.",
+      "properties": {
+        "ca_file": {
+          "default": null,
+          "description": "PEM CA bundle for private CAs (preferred over disabling verification).",
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "verify": {
+          "default": null,
+          "description": "Verify the upstream certificate. `false` accepts self-signed certs.",
+          "type": [
+            "boolean",
+            "null"
+          ]
+        }
+      },
+      "type": "object"
     }
   },
   "$id": "https://rodvieirasilva.github.io/aquifer/v1/manifest.schema.json",
@@ -238,6 +279,9 @@
         },
         "metadata": {
           "additionalProperties": false,
+          "patternProperties": {
+            "^x-": {}
+          },
           "properties": {
             "labels": {
               "additionalProperties": {
@@ -284,6 +328,9 @@
         },
         "metadata": {
           "additionalProperties": false,
+          "patternProperties": {
+            "^x-": {}
+          },
           "properties": {
             "labels": {
               "additionalProperties": {
@@ -330,6 +377,14 @@
                 "null"
               ]
             },
+            "events": {
+              "default": [],
+              "description": "Only emit these event kinds (`item.changed`, `item.*`; empty = all).",
+              "items": {
+                "type": "string"
+              },
+              "type": "array"
+            },
             "files": {
               "default": [],
               "items": {
@@ -370,6 +425,26 @@
                 "null"
               ]
             },
+            "protocols": {
+              "default": [],
+              "description": "Protocols this source may be delivered over; empty inherits `[protocols]`.",
+              "items": {
+                "type": "string"
+              },
+              "type": "array"
+            },
+            "tls": {
+              "anyOf": [
+                {
+                  "$ref": "#/$defs/TlsSpec"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "default": null,
+              "description": "Per-source TLS overrides for outbound connections."
+            },
             "type": {
               "default": "",
               "type": "string"
@@ -398,6 +473,9 @@
         },
         "metadata": {
           "additionalProperties": false,
+          "patternProperties": {
+            "^x-": {}
+          },
           "properties": {
             "labels": {
               "additionalProperties": {
@@ -436,6 +514,14 @@
               "default": "service",
               "type": "string"
             },
+            "protocols": {
+              "default": [],
+              "description": "Protocols this identity may use; empty inherits `[protocols]`.",
+              "items": {
+                "type": "string"
+              },
+              "type": "array"
+            },
             "roles": {
               "default": [],
               "items": {
@@ -467,6 +553,9 @@
         },
         "metadata": {
           "additionalProperties": false,
+          "patternProperties": {
+            "^x-": {}
+          },
           "properties": {
             "labels": {
               "additionalProperties": {
@@ -513,6 +602,9 @@
         },
         "metadata": {
           "additionalProperties": false,
+          "patternProperties": {
+            "^x-": {}
+          },
           "properties": {
             "labels": {
               "additionalProperties": {
@@ -587,6 +679,9 @@
         },
         "metadata": {
           "additionalProperties": false,
+          "patternProperties": {
+            "^x-": {}
+          },
           "properties": {
             "labels": {
               "additionalProperties": {
@@ -672,6 +767,9 @@
         },
         "metadata": {
           "additionalProperties": false,
+          "patternProperties": {
+            "^x-": {}
+          },
           "properties": {
             "labels": {
               "additionalProperties": {
@@ -703,6 +801,14 @@
             "key": {
               "default": "",
               "type": "string"
+            },
+            "protocols": {
+              "default": [],
+              "description": "Protocols this item may be delivered over; empty inherits its source.",
+              "items": {
+                "type": "string"
+              },
+              "type": "array"
             },
             "sensitive": {
               "default": false,
@@ -743,6 +849,9 @@
         },
         "metadata": {
           "additionalProperties": false,
+          "patternProperties": {
+            "^x-": {}
+          },
           "properties": {
             "labels": {
               "additionalProperties": {
@@ -826,6 +935,9 @@
         },
         "metadata": {
           "additionalProperties": false,
+          "patternProperties": {
+            "^x-": {}
+          },
           "properties": {
             "labels": {
               "additionalProperties": {
@@ -873,6 +985,18 @@
               },
               "type": "array"
             },
+            "tls": {
+              "anyOf": [
+                {
+                  "$ref": "#/$defs/TlsSpec"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "default": null,
+              "description": "Per-peer TLS overrides for outbound connections."
+            },
             "ttl": {
               "default": null,
               "type": [
@@ -882,6 +1006,382 @@
             }
           },
           "title": "FederationPeerSpec",
+          "type": "object"
+        }
+      },
+      "required": [
+        "apiVersion",
+        "kind",
+        "metadata",
+        "spec"
+      ],
+      "type": "object"
+    },
+    {
+      "additionalProperties": false,
+      "properties": {
+        "apiVersion": {
+          "const": "rodvieirasilva.github.io/aquifer/v1"
+        },
+        "kind": {
+          "const": "Webhook"
+        },
+        "metadata": {
+          "additionalProperties": false,
+          "patternProperties": {
+            "^x-": {}
+          },
+          "properties": {
+            "labels": {
+              "additionalProperties": {
+                "type": "string"
+              },
+              "default": {},
+              "type": "object"
+            },
+            "name": {
+              "type": "string"
+            },
+            "namespace": {
+              "default": "default",
+              "type": "string"
+            }
+          },
+          "required": [
+            "name"
+          ],
+          "title": "Metadata",
+          "type": "object"
+        },
+        "spec": {
+          "additionalProperties": false,
+          "description": "Notify an external service when matching Aquifer events happen.",
+          "properties": {
+            "allowed_cidrs": {
+              "default": [],
+              "description": "Destination CIDRs this webhook may reach; empty uses `[webhooks] allowed_cidrs`.",
+              "items": {
+                "type": "string"
+              },
+              "type": "array"
+            },
+            "credential_ref": {
+              "default": null,
+              "description": "`env:NAME` or `file:PATH` holding the HMAC signing secret.",
+              "type": [
+                "string",
+                "null"
+              ]
+            },
+            "enabled": {
+              "default": true,
+              "type": "boolean"
+            },
+            "events": {
+              "default": [],
+              "description": "Event kinds, exact or wildcard (`item.changed`, `item.*`, `*`).",
+              "items": {
+                "type": "string"
+              },
+              "type": "array"
+            },
+            "headers": {
+              "additionalProperties": {
+                "type": "string"
+              },
+              "default": {},
+              "description": "Extra request headers; values support `{{event.kind}}`-style placeholders.",
+              "type": "object"
+            },
+            "payload_template": {
+              "default": null,
+              "description": "JSON payload template using the same placeholders. Empty keeps the\ndefault envelope. The HMAC signature always covers the final body.",
+              "type": [
+                "string",
+                "null"
+              ]
+            },
+            "prefix": {
+              "default": null,
+              "description": "Only notify for paths under this prefix.",
+              "type": [
+                "string",
+                "null"
+              ]
+            },
+            "retries": {
+              "default": null,
+              "description": "Per-webhook override of `[webhooks] retries`.",
+              "format": "uint32",
+              "minimum": 0,
+              "type": [
+                "integer",
+                "null"
+              ]
+            },
+            "timeout": {
+              "default": null,
+              "description": "Per-webhook override of `[webhooks] timeout`.",
+              "type": [
+                "string",
+                "null"
+              ]
+            },
+            "tls": {
+              "anyOf": [
+                {
+                  "$ref": "#/$defs/TlsSpec"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "default": null,
+              "description": "Per-webhook TLS overrides."
+            },
+            "url": {
+              "default": "",
+              "type": "string"
+            }
+          },
+          "title": "WebhookSpec",
+          "type": "object"
+        }
+      },
+      "required": [
+        "apiVersion",
+        "kind",
+        "metadata",
+        "spec"
+      ],
+      "type": "object"
+    },
+    {
+      "additionalProperties": false,
+      "properties": {
+        "apiVersion": {
+          "const": "rodvieirasilva.github.io/aquifer/v1"
+        },
+        "kind": {
+          "const": "Retention"
+        },
+        "metadata": {
+          "additionalProperties": false,
+          "patternProperties": {
+            "^x-": {}
+          },
+          "properties": {
+            "labels": {
+              "additionalProperties": {
+                "type": "string"
+              },
+              "default": {},
+              "type": "object"
+            },
+            "name": {
+              "type": "string"
+            },
+            "namespace": {
+              "default": "default",
+              "type": "string"
+            }
+          },
+          "required": [
+            "name"
+          ],
+          "title": "Metadata",
+          "type": "object"
+        },
+        "spec": {
+          "additionalProperties": false,
+          "description": "Per-source/per-event audit retention, overriding `[audit]` defaults.",
+          "properties": {
+            "access": {
+              "default": null,
+              "description": "Keep duration for access rows (`read`, `bundle`, `policy.check`, `federation.read`).",
+              "type": [
+                "string",
+                "null"
+              ]
+            },
+            "audit": {
+              "default": null,
+              "description": "Keep duration for general audit rows (`90d`, `12h`).",
+              "type": [
+                "string",
+                "null"
+              ]
+            },
+            "event": {
+              "default": null,
+              "description": "Match audit rows by action/event (`read`, `policy.check`, `apply`, ...).",
+              "type": [
+                "string",
+                "null"
+              ]
+            },
+            "source": {
+              "default": null,
+              "description": "Match audit rows by source name.",
+              "type": [
+                "string",
+                "null"
+              ]
+            }
+          },
+          "title": "RetentionSpec",
+          "type": "object"
+        }
+      },
+      "required": [
+        "apiVersion",
+        "kind",
+        "metadata",
+        "spec"
+      ],
+      "type": "object"
+    },
+    {
+      "additionalProperties": false,
+      "properties": {
+        "apiVersion": {
+          "const": "rodvieirasilva.github.io/aquifer/v1"
+        },
+        "kind": {
+          "const": "Schema"
+        },
+        "metadata": {
+          "additionalProperties": false,
+          "patternProperties": {
+            "^x-": {}
+          },
+          "properties": {
+            "labels": {
+              "additionalProperties": {
+                "type": "string"
+              },
+              "default": {},
+              "type": "object"
+            },
+            "name": {
+              "type": "string"
+            },
+            "namespace": {
+              "default": "default",
+              "type": "string"
+            }
+          },
+          "required": [
+            "name"
+          ],
+          "title": "Metadata",
+          "type": "object"
+        },
+        "spec": {
+          "additionalProperties": false,
+          "description": "A JSON Schema applied to another resource kind before it is stored.",
+          "properties": {
+            "enabled": {
+              "default": true,
+              "type": "boolean"
+            },
+            "name_pattern": {
+              "default": null,
+              "description": "Optional name filter: exact, `prefix*` or `*suffix`.",
+              "type": [
+                "string",
+                "null"
+              ]
+            },
+            "schema": {
+              "default": null,
+              "description": "A JSON Schema (draft 2020-12) validated against the target's spec."
+            },
+            "target": {
+              "default": "",
+              "description": "Target kind (`Flag`, `Source`, ...) or `*`.",
+              "type": "string"
+            }
+          },
+          "title": "SchemaSpec",
+          "type": "object"
+        }
+      },
+      "required": [
+        "apiVersion",
+        "kind",
+        "metadata",
+        "spec"
+      ],
+      "type": "object"
+    },
+    {
+      "additionalProperties": false,
+      "properties": {
+        "apiVersion": {
+          "const": "rodvieirasilva.github.io/aquifer/v1"
+        },
+        "kind": {
+          "const": "McpUpstream"
+        },
+        "metadata": {
+          "additionalProperties": false,
+          "patternProperties": {
+            "^x-": {}
+          },
+          "properties": {
+            "labels": {
+              "additionalProperties": {
+                "type": "string"
+              },
+              "default": {},
+              "type": "object"
+            },
+            "name": {
+              "type": "string"
+            },
+            "namespace": {
+              "default": "default",
+              "type": "string"
+            }
+          },
+          "required": [
+            "name"
+          ],
+          "title": "Metadata",
+          "type": "object"
+        },
+        "spec": {
+          "additionalProperties": false,
+          "description": "An upstream MCP server this instance proxies through policy.",
+          "properties": {
+            "credential_ref": {
+              "default": null,
+              "description": "`env:NAME` or `file:PATH` holding a bearer token for the upstream.",
+              "type": [
+                "string",
+                "null"
+              ]
+            },
+            "enabled": {
+              "default": true,
+              "type": "boolean"
+            },
+            "tools": {
+              "default": [],
+              "description": "Allowed operations (tool names for `tools/call`, otherwise the\nJSON-RPC method). Empty means every operation is allowed by policy.",
+              "items": {
+                "type": "string"
+              },
+              "type": "array"
+            },
+            "url": {
+              "default": "",
+              "description": "Upstream JSON-RPC endpoint (`http://` or `https://`).",
+              "type": "string"
+            }
+          },
+          "title": "McpUpstreamSpec",
           "type": "object"
         }
       },

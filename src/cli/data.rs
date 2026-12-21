@@ -36,6 +36,13 @@ pub async fn read(context: &CliContext, args: ReadArgs) -> anyhow::Result<()> {
         Some(consumer) => principal_for_consumer(&state.store, namespace, consumer)?,
         None => principal_from_auth(&auth),
     };
+    let mut tags = BTreeMap::new();
+    for pair in &args.tag {
+        let (key, value) = pair
+            .split_once('=')
+            .ok_or_else(|| anyhow!("--tag must be key=value"))?;
+        tags.insert(key.to_string(), value.to_string());
+    }
     let entry = read_entry(
         &state,
         &auth,
@@ -43,6 +50,8 @@ pub async fn read(context: &CliContext, args: ReadArgs) -> anyhow::Result<()> {
         &args.path,
         IpAddr::V4(Ipv4Addr::LOCALHOST),
         args.reason.as_deref(),
+        &tags,
+        "cli",
     )
     .await;
     match entry.value {
@@ -75,8 +84,11 @@ pub async fn run(context: &CliContext, args: RunArgs) -> anyhow::Result<()> {
 
     for source in state.store.resource_list("Source", Some(namespace))? {
         let spec: SourceSpec = serde_json::from_value(source.spec.clone()).unwrap_or_default();
+        if !crate::protocols::allowed(&state.config.protocols.enabled, &spec.protocols, "cli") {
+            continue;
+        }
         let prefix = spec.prefix.unwrap_or_default();
-        let adapter = match build(&source) {
+        let adapter = match build(&source, &state.config.tls) {
             Ok(adapter) => adapter,
             Err(err) => {
                 eprintln!("skip source {}: {err}", source.name);
@@ -103,6 +115,7 @@ pub async fn run(context: &CliContext, args: RunArgs) -> anyhow::Result<()> {
                 true,
                 "read",
                 IpAddr::V4(Ipv4Addr::LOCALHOST),
+                "cli",
             )?;
             if !decision.allowed {
                 continue;
@@ -253,6 +266,7 @@ pub async fn policy(context: &CliContext, args: PolicyArgs) -> anyhow::Result<()
                 true,
                 &action,
                 ip,
+                "cli",
             )?;
             println!("{}", serde_json::to_string_pretty(&decision)?);
             if !decision.allowed {
@@ -289,6 +303,7 @@ pub async fn policy(context: &CliContext, args: PolicyArgs) -> anyhow::Result<()
                     true,
                     &case.action,
                     IpAddr::V4(Ipv4Addr::LOCALHOST),
+                    "cli",
                 )?;
                 let ok = decision.allowed == case.expect;
                 if !ok {
@@ -333,7 +348,7 @@ pub async fn source(context: &CliContext, args: SourceArgs) -> anyhow::Result<()
                 None => state.store.resource_list("Source", None)?,
             };
             for source in sources {
-                let adapter = match build(&source) {
+                let adapter = match build(&source, &state.config.tls) {
                     Ok(adapter) => adapter,
                     Err(err) => {
                         println!("{}/{}\terror: {err}", source.namespace, source.name);
@@ -351,6 +366,10 @@ pub async fn source(context: &CliContext, args: SourceArgs) -> anyhow::Result<()
                     health.message.unwrap_or_default()
                 );
             }
+        }
+        SourceCommand::Sync => {
+            crate::server::poller::poll_once(&state).await?;
+            println!("sources polled");
         }
     }
     Ok(())

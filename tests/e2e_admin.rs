@@ -5,7 +5,7 @@ mod common;
 use std::time::Duration;
 
 use axum::http::StatusCode;
-use common::{apply, request, send, setup, token_for};
+use common::{apply, request, send, setup, start_mcp_upstream, token_for};
 use serde_json::{Value, json};
 use tokio_stream::StreamExt;
 use tower::ServiceExt;
@@ -497,6 +497,283 @@ async fn mcp_http_tools() {
 }
 
 #[tokio::test]
+async fn mcp_proxy_forwards_only_after_policy_allows() {
+    let harness = setup().await;
+    let upstream = start_mcp_upstream().await;
+
+    let (status, body) = apply(
+        &harness,
+        "McpUpstream",
+        json!({
+            "apiVersion": "rodvieirasilva.github.io/aquifer/v1", "kind": "McpUpstream",
+            "metadata": {
+                "name": "echo", "namespace": "default",
+                "labels": {"team": "platform"}, "x-owner": "platform"
+            },
+            "spec": {"url": upstream, "tools": ["initialize", "echo_tool"]}
+        }),
+    )
+    .await;
+    assert_eq!(status, StatusCode::OK, "{body}");
+    // Labels and x- extensions round-trip through the API and export.
+    assert_eq!(body["metadata"]["x-owner"], "platform");
+    let (status, exported) = send(
+        &harness.router,
+        request("GET", "/v1/export", Some(&harness.admin), Value::Null),
+    )
+    .await;
+    assert_eq!(status, StatusCode::OK);
+    let exported_upstream = exported["manifests"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .find(|manifest| manifest["kind"] == "McpUpstream")
+        .expect("exported McpUpstream");
+    assert_eq!(exported_upstream["metadata"]["x-owner"], "platform");
+    assert_eq!(exported_upstream["metadata"]["labels"]["team"], "platform");
+
+    let rpc = |method: &str| json!({"jsonrpc": "2.0", "id": 1, "method": method, "params": {}});
+
+    // Admin: allowed by role and forwarded to the fake upstream.
+    let (status, body) = send(
+        &harness.router,
+        request(
+            "POST",
+            "/v1/mcp/proxy/echo",
+            Some(&harness.admin),
+            rpc("initialize"),
+        ),
+    )
+    .await;
+    assert_eq!(status, StatusCode::OK, "{body}");
+    assert_eq!(body["result"]["echo"], "initialize");
+
+    // The per-upstream tool allowlist is a hard gate, even for admin.
+    let (status, _) = send(
+        &harness.router,
+        request(
+            "POST",
+            "/v1/mcp/proxy/echo",
+            Some(&harness.admin),
+            rpc("tools/list"),
+        ),
+    )
+    .await;
+    assert_eq!(status, StatusCode::FORBIDDEN);
+
+    // `tools/call` is keyed by the tool name, not by the method.
+    let tool_call = |name: &str| json!({"jsonrpc": "2.0", "id": 2, "method": "tools/call", "params": {"name": name}});
+    let (status, body) = send(
+        &harness.router,
+        request(
+            "POST",
+            "/v1/mcp/proxy/echo",
+            Some(&harness.admin),
+            tool_call("echo_tool"),
+        ),
+    )
+    .await;
+    assert_eq!(status, StatusCode::OK, "{body}");
+    assert_eq!(body["result"]["echo"], "tools/call");
+    let (status, _) = send(
+        &harness.router,
+        request(
+            "POST",
+            "/v1/mcp/proxy/echo",
+            Some(&harness.admin),
+            tool_call("forbidden_tool"),
+        ),
+    )
+    .await;
+    assert_eq!(status, StatusCode::FORBIDDEN);
+
+    // Missing and disabled upstreams are 404; an unreachable one is 502.
+    let (status, _) = send(
+        &harness.router,
+        request(
+            "POST",
+            "/v1/mcp/proxy/missing",
+            Some(&harness.admin),
+            rpc("initialize"),
+        ),
+    )
+    .await;
+    assert_eq!(status, StatusCode::NOT_FOUND);
+    apply(
+        &harness,
+        "McpUpstream",
+        json!({
+            "apiVersion": "rodvieirasilva.github.io/aquifer/v1", "kind": "McpUpstream",
+            "metadata": {"name": "off", "namespace": "default"},
+            "spec": {"url": "http://127.0.0.1:1/mcp", "enabled": false}
+        }),
+    )
+    .await;
+    let (status, _) = send(
+        &harness.router,
+        request(
+            "POST",
+            "/v1/mcp/proxy/off",
+            Some(&harness.admin),
+            rpc("initialize"),
+        ),
+    )
+    .await;
+    assert_eq!(status, StatusCode::NOT_FOUND);
+    apply(
+        &harness,
+        "McpUpstream",
+        json!({
+            "apiVersion": "rodvieirasilva.github.io/aquifer/v1", "kind": "McpUpstream",
+            "metadata": {"name": "dead", "namespace": "default"},
+            "spec": {"url": "http://127.0.0.1:1/mcp"}
+        }),
+    )
+    .await;
+    let (status, _) = send(
+        &harness.router,
+        request(
+            "POST",
+            "/v1/mcp/proxy/dead",
+            Some(&harness.admin),
+            rpc("initialize"),
+        ),
+    )
+    .await;
+    assert_eq!(status, StatusCode::BAD_GATEWAY);
+
+    // A non-admin consumer without a grant is denied.
+    apply(
+        &harness,
+        "Consumer",
+        json!({
+            "apiVersion": "rodvieirasilva.github.io/aquifer/v1", "kind": "Consumer",
+            "metadata": {"name": "proxy-user", "namespace": "default"},
+            "spec": {"kind": "service"}
+        }),
+    )
+    .await;
+    let user = token_for(&harness, "proxy-user", &["read"]).await;
+    let (status, _) = send(
+        &harness.router,
+        request("POST", "/v1/mcp/proxy/echo", Some(&user), rpc("initialize")),
+    )
+    .await;
+    assert_eq!(status, StatusCode::FORBIDDEN);
+
+    // A grant on mcp/<name> with mcp.call opens exactly that upstream.
+    apply(
+        &harness,
+        "Grant",
+        json!({
+            "apiVersion": "rodvieirasilva.github.io/aquifer/v1", "kind": "Grant",
+            "metadata": {"name": "proxy-call", "namespace": "default"},
+            "spec": {"consumer": "proxy-user", "resource": "mcp/echo", "actions": ["mcp.call"]}
+        }),
+    )
+    .await;
+    let (status, body) = send(
+        &harness.router,
+        request("POST", "/v1/mcp/proxy/echo", Some(&user), rpc("initialize")),
+    )
+    .await;
+    assert_eq!(status, StatusCode::OK, "{body}");
+    assert_eq!(body["result"]["echo"], "initialize");
+
+    // The proxy decision is audited, with a trace id and no secret value.
+    let (status, audit) = send(
+        &harness.router,
+        request(
+            "GET",
+            "/v1/audit?limit=50",
+            Some(&harness.admin),
+            Value::Null,
+        ),
+    )
+    .await;
+    assert_eq!(status, StatusCode::OK);
+    let proxied = audit["records"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .filter(|record| record["action"] == "mcp.proxy")
+        .collect::<Vec<_>>();
+    assert!(proxied.iter().any(|record| record["decision"] == "allow"));
+    assert!(proxied.iter().any(|record| record["decision"] == "deny"));
+    assert!(
+        proxied
+            .iter()
+            .all(|record| record["details"]["trace_id"].is_string())
+    );
+}
+
+#[tokio::test]
+async fn read_tags_are_audited_and_filterable() {
+    let harness = setup().await;
+    let env_file = harness.dir.path().join(".env");
+    std::fs::write(&env_file, "APP__TOKEN=secret-value\n").unwrap();
+    apply(
+        &harness,
+        "Source",
+        json!({
+            "apiVersion": "rodvieirasilva.github.io/aquifer/v1", "kind": "Source",
+            "metadata": {"name": "tagged-env", "namespace": "default"},
+            "spec": {"type": "env", "files": [env_file.to_string_lossy()], "prefix": "apps"}
+        }),
+    )
+    .await;
+
+    let (status, body) = send(
+        &harness.router,
+        request(
+            "POST",
+            "/v1/read",
+            Some(&harness.admin),
+            json!({
+                "paths": ["apps/app/token"],
+                "reason": "deploy",
+                "tags": {"team": "platform", "env": "prod"}
+            }),
+        ),
+    )
+    .await;
+    assert_eq!(status, StatusCode::OK, "{body}");
+    assert_eq!(body["entries"][0]["value"], "secret-value");
+
+    let (status, body) = send(
+        &harness.router,
+        request(
+            "GET",
+            "/v1/audit?tag=team:platform&limit=50",
+            Some(&harness.admin),
+            Value::Null,
+        ),
+    )
+    .await;
+    assert_eq!(status, StatusCode::OK);
+    let records = body["records"].as_array().unwrap();
+    assert!(!records.is_empty());
+    assert!(
+        records
+            .iter()
+            .all(|record| { record["details"]["tags"]["team"] == "platform" })
+    );
+    assert!(!body.to_string().contains("secret-value"));
+
+    let (status, _) = send(
+        &harness.router,
+        request(
+            "GET",
+            "/v1/audit?tag=not-a-pair",
+            Some(&harness.admin),
+            Value::Null,
+        ),
+    )
+    .await;
+    assert_eq!(status, StatusCode::BAD_REQUEST);
+}
+
+#[tokio::test]
 async fn sse_replays_events_for_authorized_subscribers() {
     let harness = setup().await;
     apply(
@@ -747,4 +1024,273 @@ async fn vaultbird_consumes_the_api_against_vaultwarden() {
     }
     // The client never echoes values.
     assert!(!String::from_utf8_lossy(&output.stdout).contains("secret-value"));
+}
+
+#[tokio::test]
+async fn protocol_matrix_restricts_consumers_sources_and_websocket() {
+    use std::time::Duration;
+
+    use aquifer::auth;
+    use aquifer::config::Config;
+    use aquifer::store::Store;
+    use futures_util::SinkExt;
+    use tokio_tungstenite::tungstenite::Message as WsMessage;
+
+    let dir = tempfile::tempdir().unwrap();
+    let mut config = Config::default();
+    config.database.path = dir.path().join("protocols.db");
+    config.security.master_key_file = dir.path().join("protocols.key");
+    config.server.web_dir = dir.path().join("web");
+    config.auth.bootstrap_admin = false;
+    config.sources.poll_interval = "1s".into();
+    config.events.heartbeat_seconds = 1;
+    let probe = std::net::TcpListener::bind("127.0.0.1:0").unwrap();
+    let port = probe.local_addr().unwrap().port();
+    drop(probe);
+    config.server.bind = format!("127.0.0.1:{port}");
+
+    let env_file = dir.path().join(".env");
+    std::fs::write(&env_file, "APP__TOKEN=secret-value\n").unwrap();
+
+    let (sse_token, ws_token, admin_token) = {
+        let store = Store::open(&config.database.path).unwrap();
+        let issue = |consumer: &str, scopes: &[&str]| {
+            let scopes: Vec<String> = scopes.iter().map(|s| s.to_string()).collect();
+            auth::issue_token(&store, consumer, "default", "pat", &scopes, None)
+                .unwrap()
+                .token
+        };
+        store
+            .resource_upsert(
+                "Consumer",
+                "default",
+                "admin",
+                &json!({"kind": "human", "roles": ["admin"]}),
+            )
+            .unwrap();
+        store
+            .resource_upsert(
+                "Consumer",
+                "default",
+                "sse-only",
+                &json!({"kind": "service", "protocols": ["sse"]}),
+            )
+            .unwrap();
+        store
+            .resource_upsert(
+                "Consumer",
+                "default",
+                "ws-only",
+                &json!({"kind": "service", "protocols": ["websocket"]}),
+            )
+            .unwrap();
+        store
+            .resource_upsert("Consumer", "default", "reader", &json!({"kind": "service"}))
+            .unwrap();
+        store
+            .resource_upsert(
+                "Source",
+                "default",
+                "fed-source",
+                &json!({
+                    "type": "env",
+                    "files": [env_file.to_string_lossy()],
+                    "prefix": "apps",
+                    "protocols": ["federation"]
+                }),
+            )
+            .unwrap();
+        store
+            .resource_upsert(
+                "Policy",
+                "default",
+                "sse-only",
+                &json!({
+                    "effect": "permit", "action": ["read"], "resource": {"path": "apps"},
+                    "conditions": [{"type": "protocol", "protocols": ["sse"]}]
+                }),
+            )
+            .unwrap();
+        (
+            issue("sse-only", &["read"]),
+            issue("ws-only", &["read"]),
+            issue("admin", &["admin", "read", "write"]),
+        )
+    };
+
+    let server = tokio::spawn({
+        let config = config.clone();
+        async move { aquifer::server::serve(config).await }
+    });
+    let base = format!("http://127.0.0.1:{port}");
+    let mut up = false;
+    for _ in 0..80 {
+        if let Ok(response) = reqwest::get(format!("{base}/healthz")).await
+            && response.status().is_success()
+        {
+            up = true;
+            break;
+        }
+        tokio::time::sleep(Duration::from_millis(50)).await;
+    }
+    assert!(up, "server did not start");
+    let client = reqwest::Client::new();
+
+    // A consumer limited to SSE can stream events but cannot open /v1/ws.
+    let sse_status = client
+        .get(format!("{base}/v1/events"))
+        .bearer_auth(&sse_token)
+        .send()
+        .await
+        .unwrap()
+        .status();
+    assert_eq!(sse_status, StatusCode::OK);
+    let ws_url = format!("ws://127.0.0.1:{port}/v1/ws");
+    let upgrade = |protocols: String, query: &str| {
+        use tokio_tungstenite::tungstenite::client::IntoClientRequest;
+        let url = format!("{ws_url}{query}");
+        let mut request = url.as_str().into_client_request().unwrap();
+        request.headers_mut().insert(
+            "sec-websocket-protocol",
+            http::HeaderValue::from_str(&protocols).unwrap(),
+        );
+        request
+    };
+    let result =
+        tokio_tungstenite::connect_async(upgrade(format!("aquifer.v1, bearer.{sse_token}"), ""))
+            .await;
+    match result {
+        Err(tokio_tungstenite::tungstenite::Error::Http(response)) => {
+            assert_eq!(
+                response.status(),
+                StatusCode::FORBIDDEN,
+                "body: {}",
+                String::from_utf8_lossy(response.body().as_deref().unwrap_or_default())
+            );
+        }
+        Err(err) => panic!("expected HTTP 403, got {err:?}"),
+        Ok(_) => panic!("sse-only consumer must not upgrade to websocket"),
+    }
+
+    // The inverse: a WebSocket-only consumer is refused on SSE but can upgrade,
+    // ping/pong and change its subscription filter.
+    let events_status = client
+        .get(format!("{base}/v1/events"))
+        .bearer_auth(&ws_token)
+        .send()
+        .await
+        .unwrap()
+        .status();
+    assert_eq!(events_status, StatusCode::FORBIDDEN);
+    let (mut socket, response) =
+        tokio_tungstenite::connect_async(upgrade(format!("aquifer.v1, bearer.{ws_token}"), ""))
+            .await
+            .expect("websocket upgrade");
+    assert_eq!(response.status(), StatusCode::SWITCHING_PROTOCOLS);
+    assert_eq!(
+        response
+            .headers()
+            .get("sec-websocket-protocol")
+            .and_then(|value| value.to_str().ok()),
+        Some("aquifer.v1")
+    );
+    socket
+        .send(WsMessage::Text(r#"{"type":"ping"}"#.into()))
+        .await
+        .unwrap();
+    socket
+        .send(WsMessage::Text(
+            r#"{"type":"subscribe","prefix":"apps","kinds":["item.changed"]}"#.into(),
+        ))
+        .await
+        .unwrap();
+    let mut saw_pong = false;
+    let mut saw_subscribed = false;
+    for _ in 0..20 {
+        let message = tokio::time::timeout(
+            Duration::from_secs(2),
+            futures_util::StreamExt::next(&mut socket),
+        )
+        .await
+        .expect("frame within 2s")
+        .expect("frame")
+        .expect("ok frame");
+        if let WsMessage::Text(text) = message {
+            let value: Value = serde_json::from_str(text.as_str()).unwrap();
+            match value["type"].as_str() {
+                Some("pong") => saw_pong = true,
+                Some("subscribed") => {
+                    assert_eq!(value["prefix"], "apps");
+                    saw_subscribed = true;
+                }
+                _ => {}
+            }
+            if saw_pong && saw_subscribed {
+                break;
+            }
+        }
+    }
+    assert!(saw_pong, "expected a pong frame");
+    assert!(saw_subscribed, "expected a subscribed frame");
+    socket.close(None).await.unwrap();
+
+    // The token is only read from the subprotocol, never the query string.
+    let result = tokio_tungstenite::connect_async(upgrade(
+        "aquifer.v1".into(),
+        &format!("?token={sse_token}"),
+    ))
+    .await;
+    match result {
+        Err(tokio_tungstenite::tungstenite::Error::Http(response)) => {
+            assert_eq!(response.status(), StatusCode::UNAUTHORIZED);
+        }
+        Err(err) => panic!("expected HTTP 401, got {err:?}"),
+        Ok(_) => panic!("a query-string token must not authenticate"),
+    }
+
+    // A source limited to federation denies HTTP reads per path.
+    let body: Value = client
+        .post(format!("{base}/v1/read"))
+        .bearer_auth(&admin_token)
+        .json(&json!({"paths": ["apps/app/token"]}))
+        .send()
+        .await
+        .unwrap()
+        .json()
+        .await
+        .unwrap();
+    assert_eq!(body["entries"][0]["allowed"], false, "{body}");
+    assert!(
+        body["entries"][0]["reason"]
+            .as_str()
+            .unwrap()
+            .contains("protocol"),
+        "{body}"
+    );
+
+    // `/v1/policy/check` feeds the requested protocol into the condition.
+    async fn check(client: &reqwest::Client, base: &str, token: &str, protocol: &str) -> Value {
+        client
+            .post(format!("{base}/v1/policy/check"))
+            .bearer_auth(token)
+            .json(&json!({
+                "consumer": "reader", "action": "read", "path": "apps/x", "protocol": protocol
+            }))
+            .send()
+            .await
+            .unwrap()
+            .json()
+            .await
+            .unwrap()
+    }
+    assert_eq!(
+        check(&client, &base, &admin_token, "http").await["decision"]["allowed"],
+        false
+    );
+    assert_eq!(
+        check(&client, &base, &admin_token, "sse").await["decision"]["allowed"],
+        true
+    );
+
+    server.abort();
 }

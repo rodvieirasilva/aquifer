@@ -3,6 +3,7 @@ export interface Resource {
   namespace: string;
   name: string;
   spec: any;
+  metadata?: any;
   revision: number;
   created_at: string;
   updated_at: string;

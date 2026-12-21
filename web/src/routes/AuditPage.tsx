@@ -1,12 +1,13 @@
 import { useQuery } from '@tanstack/react-query';
-import { useState } from 'react';
 import { Badge, Card, EmptyState, PageHeader } from '../components/ui';
 import { api } from '../lib/api';
 import { formatTimestamp, shortId } from '../lib/format';
 import type { AuditRecord } from '../lib/types';
+import { useUrlState } from '../lib/url-state';
 
 export function AuditPage() {
-  const [decision, setDecision] = useState('');
+  const [search, setSearch] = useUrlState(['decision']);
+  const decision = search.decision ?? '';
   const audit = useQuery({
     queryKey: ['audit', decision],
     queryFn: () =>
@@ -25,7 +26,7 @@ export function AuditPage() {
             aria-label="filter decision"
             className="ui-input w-36"
             value={decision}
-            onChange={(event) => setDecision(event.target.value)}
+            onChange={(event) => setSearch({ decision: event.target.value })}
           >
             <option value="">all decisions</option>
             <option value="allow">allow</option>

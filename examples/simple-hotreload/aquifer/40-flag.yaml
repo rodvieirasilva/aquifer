@@ -1,0 +1,9 @@
+apiVersion: rodvieirasilva.github.io/aquifer/v1
+kind: Flag
+metadata:
+  name: demo-greeting
+  namespace: default
+spec:
+  type: string
+  default: hello world
+  enabled: true

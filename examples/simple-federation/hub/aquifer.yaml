@@ -1,0 +1,29 @@
+apiVersion: rodvieirasilva.github.io/aquifer/v1
+kind: Source
+metadata:
+  name: federated-edge
+  namespace: default
+spec:
+  type: aquifer
+  endpoint: http://127.0.0.1:8841
+  credential_ref: env:AQUIFER_PEER_TOKEN
+  prefix: federated
+  paths: ["edge/app/token"]
+---
+apiVersion: rodvieirasilva.github.io/aquifer/v1
+kind: Consumer
+metadata:
+  name: app
+  namespace: default
+spec:
+  kind: service
+---
+apiVersion: rodvieirasilva.github.io/aquifer/v1
+kind: Grant
+metadata:
+  name: app-read
+  namespace: default
+spec:
+  consumer: app
+  resource: federated
+  actions: [read]

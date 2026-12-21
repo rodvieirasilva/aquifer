@@ -203,6 +203,274 @@ async fn flags_evaluate_deterministically() {
 }
 
 #[tokio::test]
+async fn friendly_flag_crud_shares_the_generic_service() {
+    let harness = setup().await;
+    let admin = Some(harness.admin.as_str());
+    let flag = json!({
+        "apiVersion": "rodvieirasilva.github.io/aquifer/v1", "kind": "Flag",
+        "metadata": {"name": "friendly-flag", "namespace": "default"},
+        "spec": {"type": "boolean", "default": false, "enabled": true}
+    });
+
+    let (status, body) = send(&harness.router, request("POST", "/v1/flags", admin, flag)).await;
+    assert_eq!(status, StatusCode::OK, "{body}");
+    assert_eq!(body["name"], "friendly-flag");
+    assert_eq!(body["revision"], 1);
+
+    let (status, body) = send(
+        &harness.router,
+        request(
+            "GET",
+            "/v1/flags/friendly-flag?namespace=default",
+            admin,
+            Value::Null,
+        ),
+    )
+    .await;
+    assert_eq!(status, StatusCode::OK);
+    assert_eq!(body["spec"]["enabled"], true);
+
+    let (status, body) = send(
+        &harness.router,
+        request(
+            "PATCH",
+            "/v1/flags/friendly-flag",
+            admin,
+            json!({"spec": {"enabled": false, "default": true}}),
+        ),
+    )
+    .await;
+    assert_eq!(status, StatusCode::OK, "{body}");
+    assert_eq!(body["spec"]["enabled"], false);
+    assert_eq!(body["spec"]["default"], true);
+    // Untouched fields survive the shallow merge.
+    assert_eq!(body["spec"]["type"], "boolean");
+    assert_eq!(body["revision"], 2);
+
+    // A metadata-only patch never leaks into the spec.
+    let (status, body) = send(
+        &harness.router,
+        request(
+            "PATCH",
+            "/v1/flags/friendly-flag",
+            admin,
+            json!({"metadata": {"labels": {"team": "core"}}}),
+        ),
+    )
+    .await;
+    assert_eq!(status, StatusCode::OK, "{body}");
+    assert_eq!(body["metadata"]["labels"]["team"], "core");
+    assert!(body["spec"].get("metadata").is_none());
+    assert_eq!(body["spec"]["enabled"], false);
+
+    let (_, body) = send(
+        &harness.router,
+        request("GET", "/v1/flags", admin, Value::Null),
+    )
+    .await;
+    assert_eq!(body["kind"], "Flag");
+    assert_eq!(body["items"].as_array().unwrap().len(), 1);
+
+    // Create/replace from {metadata, spec} instead of a full manifest.
+    let (status, body) = send(
+        &harness.router,
+        request(
+            "PUT",
+            "/v1/flags/friendly-flag?namespace=default",
+            admin,
+            json!({"metadata": {"labels": {"team": "platform"}}, "spec": {"type": "string", "default": "a"}}),
+        ),
+    )
+    .await;
+    assert_eq!(status, StatusCode::OK, "{body}");
+    assert_eq!(body["spec"]["type"], "string");
+    assert_eq!(body["metadata"]["labels"]["team"], "platform");
+
+    let (status, _) = send(
+        &harness.router,
+        request(
+            "DELETE",
+            "/v1/flags/friendly-flag?namespace=default",
+            admin,
+            Value::Null,
+        ),
+    )
+    .await;
+    assert_eq!(status, StatusCode::OK);
+
+    let (status, _) = send(
+        &harness.router,
+        request("GET", "/v1/flags/friendly-flag", admin, Value::Null),
+    )
+    .await;
+    assert_eq!(status, StatusCode::NOT_FOUND);
+}
+
+#[tokio::test]
+async fn friendly_routes_keep_admin_and_manage_gates() {
+    let harness = setup().await;
+    let consumer = json!({
+        "apiVersion": "rodvieirasilva.github.io/aquifer/v1", "kind": "Consumer",
+        "metadata": {"name": "reader", "namespace": "default"},
+        "spec": {"kind": "service"}
+    });
+    send(
+        &harness.router,
+        request(
+            "POST",
+            "/v1/resources/Consumer",
+            Some(&harness.admin),
+            consumer,
+        ),
+    )
+    .await;
+    let token = common::token_for(&harness, "reader", &["read", "write"]).await;
+
+    let (status, _) = send(
+        &harness.router,
+        request("GET", "/v1/sources", Some(&token), Value::Null),
+    )
+    .await;
+    assert_eq!(status, StatusCode::FORBIDDEN, "listing requires admin");
+}
+
+#[tokio::test]
+async fn schema_endpoints_serve_manifest_and_kind_schemas() {
+    let harness = setup().await;
+    let admin = Some(harness.admin.as_str());
+
+    let (status, body) = send(
+        &harness.router,
+        request("GET", "/v1/schema", admin, Value::Null),
+    )
+    .await;
+    assert_eq!(status, StatusCode::OK);
+    assert_eq!(body["oneOf"].as_array().unwrap().len(), 13);
+
+    let (status, body) = send(
+        &harness.router,
+        request("GET", "/v1/schema/Flag", admin, Value::Null),
+    )
+    .await;
+    assert_eq!(status, StatusCode::OK);
+    assert!(body["properties"]["enabled"].is_object());
+    assert!(body["properties"]["rules"].is_object());
+    assert_eq!(body["title"], "Flag spec");
+
+    let (status, _) = send(
+        &harness.router,
+        request("GET", "/v1/schema/Nope", admin, Value::Null),
+    )
+    .await;
+    assert_eq!(status, StatusCode::BAD_REQUEST);
+}
+
+#[tokio::test]
+async fn mcp_token_tools_create_list_and_revoke() {
+    let harness = setup().await;
+    let admin = Some(harness.admin.as_str());
+    let consumer = json!({
+        "apiVersion": "rodvieirasilva.github.io/aquifer/v1", "kind": "Consumer",
+        "metadata": {"name": "agent", "namespace": "default"},
+        "spec": {"kind": "agent"}
+    });
+    send(
+        &harness.router,
+        request("POST", "/v1/resources/Consumer", admin, consumer),
+    )
+    .await;
+
+    let mcp_call = |name: &str, arguments: Value| {
+        json!({"jsonrpc": "2.0", "id": 1,
+               "method": "tools/call", "params": {"name": name, "arguments": arguments}})
+    };
+    let (status, body) = send(
+        &harness.router,
+        request(
+            "POST",
+            "/v1/mcp",
+            admin,
+            mcp_call(
+                "create_token",
+                json!({"consumer": "agent", "scopes": ["read"], "ttl": "1h"}),
+            ),
+        ),
+    )
+    .await;
+    assert_eq!(status, StatusCode::OK, "{body}");
+    let created = &body["result"]["structuredContent"];
+    let token = created["token"].as_str().unwrap().to_string();
+    let prefix = created["credential"]["prefix"]
+        .as_str()
+        .unwrap()
+        .to_string();
+    assert!(created["credential"].get("hash").is_none());
+
+    let (_, body) = send(
+        &harness.router,
+        request(
+            "POST",
+            "/v1/mcp",
+            admin,
+            mcp_call("list_tokens", json!({"consumer": "agent"})),
+        ),
+    )
+    .await;
+    let tokens = body["result"]["structuredContent"]["tokens"]
+        .as_array()
+        .unwrap();
+    assert_eq!(tokens.len(), 1);
+    assert_eq!(tokens[0]["prefix"], prefix);
+    assert!(tokens[0].get("hash").is_none());
+
+    // The freshly issued token authenticates.
+    let (status, body) = send(
+        &harness.router,
+        request("GET", "/v1/auth/whoami", Some(&token), Value::Null),
+    )
+    .await;
+    assert_eq!(status, StatusCode::OK);
+    assert_eq!(body["consumer"], "agent");
+
+    let (_, body) = send(
+        &harness.router,
+        request(
+            "POST",
+            "/v1/mcp",
+            admin,
+            mcp_call("revoke_token", json!({"prefix": prefix})),
+        ),
+    )
+    .await;
+    assert_eq!(body["result"]["structuredContent"]["revoked"], true);
+
+    let (status, _) = send(
+        &harness.router,
+        request("GET", "/v1/auth/whoami", Some(&token), Value::Null),
+    )
+    .await;
+    assert_eq!(status, StatusCode::UNAUTHORIZED);
+}
+
+#[tokio::test]
+async fn openapi_and_docs_are_served() {
+    let harness = setup().await;
+
+    let (status, body) = send(
+        &harness.router,
+        request("GET", "/openapi.json", None, Value::Null),
+    )
+    .await;
+    assert_eq!(status, StatusCode::OK);
+    assert_eq!(body["openapi"], "3.1.0");
+    assert!(body["paths"]["/v1/flags"]["get"].is_object());
+    assert!(body["components"]["securitySchemes"]["bearerAuth"].is_object());
+
+    let (status, _) = send(&harness.router, request("GET", "/docs", None, Value::Null)).await;
+    assert_eq!(status, StatusCode::OK);
+}
+
+#[tokio::test]
 async fn federation_reads_are_delegated_and_policed() {
     let harness = setup().await;
     let env_file = harness.dir.path().join("edge.env");

@@ -98,6 +98,27 @@ pub async fn token_for(harness: &Harness, consumer: &str, scopes: &[&str]) -> St
     body["token"].as_str().unwrap().to_string()
 }
 
+/// Start a tiny MCP-shaped JSON-RPC upstream that echoes the method back.
+pub async fn start_mcp_upstream() -> String {
+    use axum::routing::post;
+
+    async fn echo(axum::Json(body): axum::Json<Value>) -> axum::Json<Value> {
+        let id = body.get("id").cloned().unwrap_or(Value::Null);
+        let method = body.get("method").and_then(Value::as_str).unwrap_or("");
+        axum::Json(serde_json::json!({
+            "jsonrpc": "2.0",
+            "id": id,
+            "result": {"echo": method, "serverInfo": {"name": "fake-upstream"}}
+        }))
+    }
+
+    let app = axum::Router::new().route("/mcp", post(echo));
+    let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+    let addr = listener.local_addr().unwrap();
+    tokio::spawn(async move { axum::serve(listener, app).await.unwrap() });
+    format!("http://{addr}/mcp")
+}
+
 /// Start a Vaultwarden-shaped machine API with mutable items.
 pub async fn start_vaultwarden(
     items: std::sync::Arc<std::sync::Mutex<std::collections::BTreeMap<String, String>>>,

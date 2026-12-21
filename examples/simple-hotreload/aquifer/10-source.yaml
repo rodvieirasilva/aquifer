@@ -1,0 +1,10 @@
+apiVersion: rodvieirasilva.github.io/aquifer/v1
+kind: Source
+metadata:
+  name: demo-env
+  namespace: default
+spec:
+  type: env
+  files: ["config/.env"]
+  prefix: apps/demo
+  poll_interval: "1s"

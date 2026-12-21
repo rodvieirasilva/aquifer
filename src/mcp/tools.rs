@@ -67,17 +67,22 @@ pub fn definitions() -> Vec<Value> {
         }),
     ];
     tools.extend(super::resources::definitions());
+    tools.extend(super::tokens::definitions());
     tools
 }
 
 pub async fn call(
     state: &AppState,
     principal: &Principal,
+    protocol: &str,
     name: &str,
     args: Value,
 ) -> AppResult<Value> {
     if super::resources::is_tool(name) {
         return super::resources::call(state, principal, name, args).await;
+    }
+    if super::tokens::is_tool(name) {
+        return super::tokens::call(state, principal, name, args).await;
     }
     match name {
         "list_paths" => {
@@ -114,6 +119,8 @@ pub async fn call(
                 path,
                 IpAddr::V4(Ipv4Addr::LOCALHOST),
                 Some("mcp"),
+                &std::collections::BTreeMap::new(),
+                protocol,
             )
             .await;
             Ok(serde_json::to_value(entry).unwrap_or(Value::Null))
@@ -130,6 +137,7 @@ pub async fn call(
                 true,
                 action,
                 IpAddr::V4(Ipv4Addr::LOCALHOST),
+                protocol,
             )?;
             Ok(json!(decision))
         }
@@ -190,5 +198,6 @@ fn auth_from_principal(principal: &Principal) -> AuthContext {
         attributes: principal.attributes.clone(),
         scopes: Vec::new(),
         credential_id: "mcp".into(),
+        protocols: Vec::new(),
     }
 }

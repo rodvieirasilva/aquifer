@@ -7,7 +7,7 @@ Aquifer is a policy-aware delivery plane for secrets and configuration: Rust
 
 ```bash
 mise run web:install   # first time
-mise run dev           # server on 127.0.0.1:8766
+mise run dev           # server on 0.0.0.0:8766
 mise run web:dev       # Vite dev server (proxies /v1)
 mise run test          # secrets + Rust + WebUI
 mise run e2e           # API end-to-end tests
@@ -41,6 +41,9 @@ mise run check         # everything
 8. **Tests before commit.** Unit + integration + E2E, >= 80% coverage on Rust and WebUI logic.
 9. **No real personal data or secrets in the repo.** Use `Alice`, `acct_a`, `5511999990000` in fixtures.
 10. **Conventional Commits** (`feat:`, `fix:`, `docs:`, `test:`, `refactor:`, `chore:`).
+
+API docs live in `docs/openapi.json` and are served at `/openapi.json` and
+`/docs`; keep them in sync with the router (a test fails when a path is missing).
 
 ## Security guardrails
 

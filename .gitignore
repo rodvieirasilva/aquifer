@@ -11,6 +11,9 @@ coverage/
 *.db-wal
 aquifer.key
 data/
+examples/data/
+examples/run/
+examples/*/run/
 
 # Local overrides
 .env
